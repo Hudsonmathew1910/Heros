@@ -102,6 +102,7 @@ INSTALLED_APPS = [
     'backend',
     'infinsight',
     'zuno',
+    'codebmax',
 ]
 
 MIDDLEWARE = [
@@ -142,6 +143,10 @@ WSGI_APPLICATION = 'hero_ai.wsgi.application'
 # Use environment variables for Google OAuth
 GOOGLE_CLIENT_ID = os.getenv('GOOGLE_CLIENT_ID', '')
 GOOGLE_CLIENT_SECRET = os.getenv('GOOGLE_CLIENT_SECRET', '')
+
+# GitHub OAuth app for CodeBmax. The GitHub features stay off until both are set.
+GITHUB_CLIENT_ID = os.getenv('GITHUB_CLIENT_ID', '')
+GITHUB_CLIENT_SECRET = os.getenv('GITHUB_CLIENT_SECRET', '')
 
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases

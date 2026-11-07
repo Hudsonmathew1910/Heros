@@ -23,6 +23,7 @@ urlpatterns = [
     path('', include('backend.urls')),
     path('infinsight/', include('infinsight.urls')),
     path('zuno/', include('zuno.urls')),
+    path('codebmax/', include('codebmax.urls')),
     
     # Catch-all pattern to force custom 404 even in DEBUG mode (excluding admin so APPEND_SLASH still works)
     re_path(r'^(?!admin(?:/|$)).*$', views.custom_404),

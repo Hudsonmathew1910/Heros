@@ -1,0 +1,19 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>{{ title }} | CodeBmax</title>
+  <script src="{% static 'codebmax/js/theme-init.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'heros/css/tokens.css' %}" />
+  <link rel="stylesheet" href="{% static 'codebmax/css/editor.css' %}" />
+</head>
+<body class="cb-error-page">
+  <main class="cb-error-card">
+    <h1>{{ title }}</h1>
+    <p>{{ message }}</p>
+    <a class="cb-btn" href="{% url 'home' %}">Back to Heros</a>
+  </main>
+</body>
+</html>

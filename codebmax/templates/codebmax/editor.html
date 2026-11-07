@@ -1,0 +1,226 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#353B30" />
+  <meta name="csrf-token" content="{{ csrf_token }}" />
+  <title>CodeBmax | Heros</title>
+  <link rel="icon" type="image/png" sizes="48x48" href="{% static 'images/favicon/favicon-48.png' %}" />
+  <script src="{% static 'codebmax/js/theme-init.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'heros/css/tokens.css' %}" />
+  <link rel="stylesheet" href="{% static xterm_css %}" />
+  <link rel="stylesheet" href="{% static 'codebmax/css/editor.css' %}" />
+  <script type="module" src="{% static 'codebmax/js/app.js' %}"></script>
+</head>
+<body class="cb-app" id="cbApp"
+      data-storage-scope="{{ storage_scope }}"
+      data-github-base="{% url 'codebmax_editor' %}github/"
+      data-monaco-loader="{% static monaco_loader %}"
+      data-xterm-url="{% static xterm_module %}"
+      data-xterm-fit-url="{% static xterm_fit_module %}"
+      data-webcontainer-url="{% static webcontainer_module %}"
+      data-pyodide-url="{% static pyodide_module %}"
+      data-python-worker-url="{% static 'codebmax/js/python-worker.js' %}">
+
+  <header class="cb-topbar">
+    <a class="cb-brand" href="{% url 'home' %}" title="Back to Heros">
+      <img src="{% static 'images/Hero_ai.png' %}" alt="" width="22" height="22" />
+      <span>Heros</span>
+    </a>
+
+    <div class="cb-menu-wrap">
+      <button type="button" class="cb-btn cb-btn-quiet" id="fileMenuBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="fileMenu">File</button>
+      <div class="cb-menu" id="fileMenu" role="menu" hidden>
+        <button type="button" role="menuitem" data-action="new-file">New file <kbd>Alt+N</kbd></button>
+        <button type="button" role="menuitem" data-action="new-folder">New folder</button>
+        <hr />
+        <button type="button" role="menuitem" data-action="open-folder">Open folder</button>
+        <button type="button" role="menuitem" data-action="open-files">Open files</button>
+        <button type="button" role="menuitem" data-action="upload-folder">Upload folder</button>
+        <button type="button" role="menuitem" data-action="upload-files">Upload files</button>
+        <hr />
+        <button type="button" role="menuitem" data-action="save">Save <kbd>Ctrl+S</kbd></button>
+        <button type="button" role="menuitem" data-action="save-all">Save all <kbd>Ctrl+Alt+S</kbd></button>
+        <hr />
+        <button type="button" role="menuitem" data-action="download">Download file</button>
+        <button type="button" role="menuitem" data-action="export-zip">Export as ZIP</button>
+      </div>
+    </div>
+
+    <span class="cb-workspace-name" id="workspaceName" title="Current workspace">Scratch</span>
+
+    <div class="cb-topbar-actions">
+      <button type="button" class="cb-btn cb-btn-quiet" data-action="toggle-sidebar" title="Show or hide files (Ctrl+B)" aria-controls="sidebar">Files</button>
+      <button type="button" class="cb-btn cb-btn-quiet cb-hide-phone" data-action="quick-open" title="Quick open (Ctrl+P)">Go to file</button>
+      <button type="button" class="cb-btn cb-btn-quiet" data-action="toggle-terminal" id="terminalToggle" title="Show or hide the terminal (Ctrl+`)" aria-pressed="false" aria-controls="terminalPanel">Terminal</button>
+      <button type="button" class="cb-btn cb-btn-quiet" data-action="toggle-preview" id="previewToggle" aria-pressed="false" aria-controls="previewPanel" hidden>Preview</button>
+      <button type="button" class="cb-btn cb-btn-quiet" data-action="toggle-agent" id="agentToggle" aria-pressed="true" aria-controls="agentPanel">CodeBmax</button>
+      <button type="button" class="cb-btn cb-btn-quiet" data-action="toggle-theme" id="themeToggle">Theme</button>
+    </div>
+  </header>
+
+  <div class="cb-workbench" id="workbench">
+    <aside class="cb-sidebar" id="sidebar" aria-label="Files">
+      <div class="cb-side-tabs" role="tablist" aria-label="Sidebar views">
+        <button type="button" role="tab" id="explorerTab" aria-selected="true" aria-controls="explorerView" data-action="show-explorer">Explorer</button>
+        <button type="button" role="tab" id="searchTab" aria-selected="false" aria-controls="searchView" data-action="show-search">Search</button>
+        <button type="button" role="tab" id="githubTab" aria-selected="false" aria-controls="githubView" data-action="show-github">GitHub</button>
+      </div>
+
+      <section class="cb-side-view" id="explorerView" role="tabpanel" aria-labelledby="explorerTab">
+        <div class="cb-tree" id="fileTree" role="tree" aria-label="Workspace files" tabindex="0"></div>
+      </section>
+
+      <section class="cb-side-view" id="searchView" role="tabpanel" aria-labelledby="searchTab" hidden>
+        <div class="cb-search-box">
+          <input type="search" id="searchInput" placeholder="Search all files" aria-label="Search all files" maxlength="500" autocomplete="off" spellcheck="false" />
+          <label class="cb-check"><input type="checkbox" id="searchCase" /> Match case</label>
+        </div>
+        <p class="cb-search-status" id="searchStatus" role="status"></p>
+        <div class="cb-search-results" id="searchResults"></div>
+      </section>
+
+      <section class="cb-side-view cb-github" id="githubView" role="tabpanel" aria-labelledby="githubTab" hidden></section>
+    </aside>
+    <div class="cb-resizer" id="sidebarResizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"></div>
+
+    <main class="cb-center">
+      <div class="cb-tabbar" id="tabBar" hidden>
+        <div class="cb-tabs" id="tabs" role="tablist" aria-label="Open files"></div>
+        <div class="cb-editor-actions" role="toolbar" aria-label="File actions">
+          <button type="button" class="cb-btn cb-btn-quiet cb-btn-small" data-action="run-file" title="Save and run the open Python, JavaScript or HTML file">Run</button>
+          <button type="button" class="cb-btn cb-btn-quiet cb-btn-small" data-action="save" title="Save (Ctrl+S)">Save</button>
+          <button type="button" class="cb-btn cb-btn-small" data-action="commit-push" title="Commit your saved changes and push them to GitHub">Commit &amp; push</button>
+        </div>
+      </div>
+      <div class="cb-work-row">
+      <div class="cb-editor-area">
+        <div class="cb-editor" id="editor" hidden></div>
+
+        <div class="cb-loading" id="editorLoading" aria-label="Loading the editor" role="status">
+          <span class="cb-skeleton"></span>
+          <span class="cb-skeleton cb-skeleton-short"></span>
+          <span class="cb-skeleton"></span>
+          <span class="cb-skeleton cb-skeleton-mid"></span>
+          <span class="cb-skeleton cb-skeleton-short"></span>
+        </div>
+
+        <div class="cb-fatal" id="editorFailed" hidden>
+          <h2>The editor couldn't load</h2>
+          <p>Check your connection and try again. Files you've already saved are not affected.</p>
+          <button type="button" class="cb-btn" data-action="reload">Reload</button>
+        </div>
+
+        <div class="cb-welcome" id="welcome" hidden>
+          <h1>Open something to get started</h1>
+          <p>Your files stay in this browser unless you start the terminal or connect GitHub. Your work is remembered for next time.</p>
+          <div class="cb-welcome-actions">
+            <button type="button" class="cb-btn" data-action="open-folder">Open folder</button>
+            <button type="button" class="cb-btn cb-btn-outline" data-action="open-files">Open files</button>
+            <button type="button" class="cb-btn cb-btn-outline" data-action="new-file">New file</button>
+            <button type="button" class="cb-btn cb-btn-outline" id="reopenFolderBtn" data-action="reopen-folder" hidden></button>
+          </div>
+          <p class="cb-welcome-note" id="browserNote" hidden>This browser can't save directly to a folder. Open or upload your files, then use Download or Export as ZIP to get your changes. For direct saving, use Chrome or Edge on a computer.</p>
+        </div>
+      </div>
+
+      <div class="cb-preview-resizer" id="previewResizer" role="separator" aria-orientation="vertical" aria-label="Resize preview" hidden></div>
+      <section class="cb-preview" id="previewPanel" aria-label="Preview" hidden>
+        <header class="cb-preview-head">
+          <span class="cb-term-title">Preview</span>
+          <select id="previewPort" aria-label="Running server" hidden></select>
+          <div class="cb-term-actions">
+            <button type="button" class="cb-btn cb-btn-quiet cb-btn-small" data-action="preview-reload">Reload</button>
+            <a class="cb-btn cb-btn-quiet cb-btn-small" id="previewExternal" target="_blank" rel="noopener noreferrer" hidden>New tab</a>
+            <button type="button" class="cb-icon-btn" data-action="toggle-preview" aria-label="Close the preview">&times;</button>
+          </div>
+        </header>
+        <div class="cb-preview-body" id="previewFrameHost">
+          <p class="cb-preview-stopped" id="previewStopped" hidden>The server stopped. Start it again in the terminal to see your project here.</p>
+        </div>
+      </section>
+      </div>
+
+      <div class="cb-term-resizer" id="terminalResizer" role="separator" aria-orientation="horizontal" aria-label="Resize terminal" hidden></div>
+      <section class="cb-terminal" id="terminalPanel" aria-label="Terminal" hidden>
+        <header class="cb-term-head">
+          <span class="cb-term-title">Terminal</span>
+          <span class="cb-term-status" id="terminalStatus" role="status"></span>
+          <div class="cb-term-actions">
+            <button type="button" class="cb-btn cb-btn-quiet" id="terminalSwitch" data-action="terminal-switch" title="Switch between the full terminal and the private Python-only terminal">Python only</button>
+            <button type="button" class="cb-btn cb-btn-quiet" data-action="terminal-restart">Restart</button>
+            <button type="button" class="cb-icon-btn" data-action="toggle-terminal" aria-label="Close the terminal">&times;</button>
+          </div>
+        </header>
+        <div class="cb-term-body">
+          <div class="cb-term-host" id="nodeTerminal" hidden></div>
+          <div class="cb-term-host" id="pythonTerminal" hidden></div>
+
+          <div class="cb-term-notice" id="nodeConsent" hidden>
+            <h3>Start the terminal?</h3>
+            <p>It works on a private copy of your project and runs node, npm and python in your browser. Its engine loads from stackblitz.com. Your files are copied into it, except secret-looking files such as .env, and commands such as npm install connect to the internet.</p>
+            <p>Files that commands create or change come back to your project. Deleted files don't. It can't read your Heros account or API keys, but use it only with code you trust.</p>
+            <div class="cb-term-notice-actions">
+              <button type="button" class="cb-btn" data-action="terminal-accept-node">Start terminal</button>
+              <button type="button" class="cb-btn cb-btn-outline" data-action="terminal-python">Python only, nothing leaves this browser</button>
+            </div>
+          </div>
+
+          <div class="cb-term-notice" id="terminalError" role="alert" hidden>
+            <h3>The terminal couldn't start</h3>
+            <p id="terminalErrorText"></p>
+            <div class="cb-term-notice-actions">
+              <button type="button" class="cb-btn" data-action="terminal-restart">Try again</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Reserved for the CodeBmax agent. See docs/CODEBMAX.md, "Adding the agent". -->
+    <aside class="cb-agent" id="agentPanel" aria-label="CodeBmax agent">
+      <header class="cb-agent-head">
+        <h2>CodeBmax</h2>
+        <button type="button" class="cb-icon-btn" data-action="toggle-agent" aria-label="Close the CodeBmax panel">&times;</button>
+      </header>
+      <div class="cb-agent-body" id="agentBody">
+        <p class="cb-agent-title">The AI agent is coming next.</p>
+        <p>CodeBmax will read your project, propose changes and wait for your approval before anything is saved.</p>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="cb-statusbar" aria-label="Editor status">
+    <span id="statusWorkspace"></span>
+    <span id="statusSave" role="status"></span>
+    <span class="cb-status-spacer"></span>
+    <span id="statusPosition"></span>
+    <span id="statusLanguage"></span>
+    <span id="statusEol"></span>
+    <span id="statusEncoding"></span>
+  </footer>
+
+  <input type="file" id="uploadFilesInput" multiple hidden />
+  <input type="file" id="uploadFolderInput" webkitdirectory multiple hidden />
+
+  <div class="cb-toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
+
+  <dialog class="cb-dialog" id="dialog" aria-labelledby="dialogTitle">
+    <h2 id="dialogTitle"></h2>
+    <p id="dialogMessage"></p>
+    <input type="text" id="dialogInput" autocomplete="off" spellcheck="false" maxlength="255" aria-labelledby="dialogTitle" hidden />
+    <p class="cb-dialog-error" id="dialogError" role="alert" hidden></p>
+    <div class="cb-dialog-actions" id="dialogActions"></div>
+  </dialog>
+
+  <dialog class="cb-dialog cb-quick-open" id="quickOpen" aria-label="Go to file">
+    <input type="text" id="quickOpenInput" placeholder="Type a file name" aria-label="Type a file name" autocomplete="off" spellcheck="false" maxlength="255" />
+    <div class="cb-quick-results" id="quickOpenResults" role="listbox" aria-label="Matching files"></div>
+  </dialog>
+
+  <div class="cb-context-menu" id="contextMenu" role="menu" hidden></div>
+  <noscript><p class="cb-noscript">CodeBmax needs JavaScript to run.</p></noscript>
+</body>
+</html>
