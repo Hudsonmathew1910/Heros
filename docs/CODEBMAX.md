@@ -80,7 +80,7 @@ Django, codebmax app
 | Privacy ledger | The status bar shows when code left this browser and where it went: the terminal engine, GitHub through Heros, or Python package downloads |
 | Terminal deletion review | A file deleted by a terminal command stays in the project until you approve the deletion |
 | Clickable errors | `file:line` references and Python tracebacks in the terminal open that file at that line. Only real project files become links. A `localhost` address a server prints opens in the Preview panel, because that server runs inside the browser, not on your computer |
-| Next.js | Next.js 16 uses Turbopack by default, which needs native code the browser terminal can't load. Every shell sets `IS_WEBPACK_TEST=1`, which Next.js reads as "use Webpack", so a plain `npm run dev` works. Only the Pages Router runs: WebContainers loses `AsyncLocalStorage` values after an `await`, so App Router pages fail with "Expected workStore to be initialized". The terminal prints an explanation under that error, under the Turbopack error, and under "Could not find a production build" |
+| Next.js | Next.js 16 uses Turbopack by default, which needs native code the browser terminal can't load. Every shell sets `IS_WEBPACK_TEST=1`, which Next.js reads as "use Webpack", so a plain `npm run dev` works. The App Router and the Pages Router both run (tested with Next.js 16.4.6 and Tailwind CSS 4). Older Next.js versions could fail with "Expected workStore to be initialized"; the terminal then suggests updating Next.js |
 | Repository links | `/codebmax/gh/<owner>/<repo>/` opens a repository directly, and Copy link in the GitHub tab produces one |
 | Device preview | The preview panel switches between full width, tablet and phone |
 
@@ -147,6 +147,7 @@ It isn't a shell on the user's computer, because a web page isn't allowed to run
   - `pip` and `pip3` are small commands CodeBmax adds (in `.codebmax/bin`, which never comes back to the project). They hand the command to the Python terminal and switch to it.
   - A `python ...` command that fails for a missing module, such as `django`, is run again in the Python terminal.
   - A project with `manage.py`, `requirements.txt` or `pyproject.toml` and no `package.json` opens the Python terminal first.
+  - When a project's error names a missing setting, such as `DJANGO_SECRET_KEY must be set`, the Python terminal explains that `.env` isn't copied and points to Settings > Environment variables.
 
 For a full Linux machine with real `git` and any language, use Open in Codespaces from the GitHub tab.
 
@@ -164,7 +165,7 @@ For a full Linux machine with real `git` and any language, use Open in Codespace
 | Django | Yes, tested | `pip install -r requirements.txt`, `python manage.py migrate`, then `python manage.py runserver` or Run on `manage.py`. SQLite only |
 | Flask | Yes, tested | `pip install flask`, then Run on a file that calls `app.run()`, or `flask run` |
 | FastAPI | Yes, tested | `pip install fastapi`, then `uvicorn main:app`, or Run on a file that calls `uvicorn.run(app)` |
-| Next.js App Router (`app/`) | No | The terminal's engine loses `AsyncLocalStorage` values. Edit here, run in Codespaces |
+| Next.js App Router, with Tailwind CSS 4 | Yes, tested | `npm install`, then `npm run dev` |
 | Java, C, C++, Go, Rust, PHP | No | Open in Codespaces |
 | Real databases, such as Postgres and MySQL | No | Open in Codespaces |
 
@@ -174,7 +175,7 @@ Start one server at a time, and press Ctrl+C to stop it. `&` doesn't run a comma
 
 ### The preview panel
 
-A server started in the terminal opens in a panel beside the code. When several are running, a menu switches between them, and New tab opens the page separately. The panel closes when the terminal restarts, and shows a message if the server stops.
+A server started in the terminal opens in a panel beside the code. When several are running, a menu switches between them, and New tab opens the page separately. If the browser blocks third-party storage, that tab first shows StackBlitz's "Connect to Project", which leads to `/webcontainer/connect/<id>` on Heros (`views.preview_connect`). That page passes messages between the preview tab and StackBlitz, reads no session, and has `Cross-Origin-Opener-Policy: unsafe-none`, because a stricter policy would cut its link to the preview tab. The panel closes when the terminal restarts, and shows a message if the server stops.
 
 The page loads from a separate `webcontainer-api.io` address, and the address is checked before it's shown. It can't read the Heros page, and its sandbox stops it from navigating Heros away. A test confirms both.
 

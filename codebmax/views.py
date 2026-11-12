@@ -113,6 +113,38 @@ def editor(request):
     )
 
 
+PREVIEW_CONNECT_POLICY = "; ".join([
+    "default-src 'none'",
+    "script-src 'self'",
+    "style-src 'unsafe-inline'",
+    "frame-src https://stackblitz.com",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+])
+
+
+@require_safe
+def preview_connect(request, token):
+    """Links a terminal preview opened in its own tab back to its terminal (WebContainers).
+
+    It reads no session and sends no data of its own: its script only passes messages
+    between the preview tab that opened it and StackBlitz. It deliberately has no
+    Cross-Origin-Opener-Policy, because that would cut the link to the preview tab.
+    """
+    response = render(request, "codebmax/preview_connect.html")
+    response["Content-Security-Policy"] = PREVIEW_CONNECT_POLICY
+    # Django adds same-origin by default, which would cut the link to the preview tab.
+    response["Cross-Origin-Opener-Policy"] = "unsafe-none"
+    response["X-Frame-Options"] = "DENY"
+    response["X-Content-Type-Options"] = "nosniff"
+    # StackBlitz needs to see which site embeds it, but never the page path.
+    response["Referrer-Policy"] = "strict-origin"
+    response["Cache-Control"] = "no-store"
+    response["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
+
 @codebmax_headers
 @require_safe
 def open_repo_link(request, owner, repo):

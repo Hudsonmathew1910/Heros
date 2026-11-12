@@ -29,9 +29,8 @@ const KNOWN_PROBLEMS = [
   {
     id: 'next-app-router',
     pattern: /Expected (workStore to be initialized|workUnitAsyncStorage to have a store)/,
-    text: "CodeBmax: Next.js's App Router (the app/ folder) can't run in the browser terminal. "
-      + 'Its engine loses AsyncLocalStorage values, which the App Router needs. Projects that use the '
-      + 'Pages Router (the pages/ folder) run. You can still edit this project here and commit it.',
+    text: 'CodeBmax: some older Next.js versions fail like this in the browser terminal. '
+      + 'Update Next.js with npm install next@latest, then run the command again. Next.js 16.4 and newer were tested here.',
   },
   {
     id: 'turbopack',
@@ -478,27 +477,6 @@ export class TerminalPanel {
     }
   }
 
-  // Next.js 16 builds with Turbopack by default, which needs native code the browser terminal
-  // can't load. Its Webpack mode works, so a plain `next dev` or `next build` gets --webpack.
-  async needsWebpack(name) {
-    try {
-      const pkg = JSON.parse(await this.app.readFile('package.json'));
-      const script = String(pkg.scripts?.[name] ?? '');
-      if (!/\bnext\s+(dev|build)\b/.test(script) || /--(webpack|turbo|turbopack)\b/.test(script)) return false;
-      const range = String(pkg.dependencies?.next ?? pkg.devDependencies?.next ?? '');
-      const major = Number(range.match(/\d+/)?.[0]);
-      return !Number.isFinite(major) || major >= 16;
-    } catch (error) {
-      return false;
-    }
-  }
-
-  // The App Router lives in app/ or src/app/. The Pages Router, which runs, uses pages/.
-  async usesAppRouter() {
-    const files = await this.app.getWorkspace().listAllFiles().catch(() => []);
-    return files.some((path) => /^(src\/)?app\/(.*\/)?(page|layout)\.(jsx?|tsx?|mdx)$/.test(path));
-  }
-
   // Each script gets its own shell, so a dev server doesn't block other commands.
   async runScript(name) {
     if (!/^[\w:.-]+$/.test(name)) return;
@@ -515,13 +493,8 @@ export class TerminalPanel {
     } catch (error) {
       installed = false;
     }
-    const webpack = await this.needsWebpack(name);
-    const extra = webpack ? ' -- --webpack' : '';
-    if (webpack && (await this.usesAppRouter())) {
-      toast("This Next.js project uses the App Router (the app/ folder), which can't run in the browser terminal. "
-        + 'It will stop with "Expected workStore to be initialized". To run it, use Open in Codespaces in the GitHub tab, or your computer.', 'warning', 12000);
-    }
-    const command = `${installed ? '' : 'npm install && '}npm run ${name}${extra}\n`;
+    // Next.js already uses Webpack here, through IS_WEBPACK_TEST in every shell.
+    const command = `${installed ? '' : 'npm install && '}npm run ${name}\n`;
     const label = `npm ${name}`;
     const existing = session.shells.find((pane) => pane.label === label);
     if (existing) {

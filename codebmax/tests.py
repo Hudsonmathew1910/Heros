@@ -94,6 +94,17 @@ class EditorPageTests(TestCase):
         self.assertEqual(csp.count("http"), 2)
         self.assertNotIn(" 'unsafe-eval'", csp)
 
+    def test_preview_connect_page_lets_a_preview_tab_reconnect(self):
+        response = self.client.get("/webcontainer/connect/abc123/")
+        self.assertEqual(response.status_code, 200)
+        csp = response["Content-Security-Policy"]
+        self.assertIn("frame-src https://stackblitz.com", csp)
+        self.assertIn("script-src 'self'", csp)
+        # A Cross-Origin-Opener-Policy would cut the link to the preview tab that opened it.
+        self.assertEqual(response["Cross-Origin-Opener-Policy"], "unsafe-none")
+        self.assertContains(response, "codebmax/js/preview-connect.js")
+        self.assertEqual(response.cookies, {})
+
     def test_csp_requires_trusted_types(self):
         self.assertIn("require-trusted-types-for 'script'", SECURITY_HEADERS["Content-Security-Policy"])
 

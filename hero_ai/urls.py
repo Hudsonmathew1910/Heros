@@ -3,6 +3,7 @@
 from django.contrib import admin
 from django.urls import path, include, re_path
 from backend import views
+from codebmax import views as codebmax_views
 from django.conf import settings
 from django.conf.urls.static import static
 from django.views.generic import TemplateView
@@ -26,6 +27,9 @@ urlpatterns = [
     path('codebmax/', include('codebmax.urls')),
     # CodeBmax's Python sandbox. Served only on its own host, never on the Heros host.
     path('__codebmax/', include('codebmax.sandbox_urls')),
+    # Where a terminal preview opened in its own tab reconnects to CodeBmax. WebContainers
+    # requires exactly this path on the site that runs the terminal.
+    re_path(r'^webcontainer/connect/(?P<token>[^/]{1,300})/?$', codebmax_views.preview_connect, name='codebmax_preview_connect'),
 
     # Catch-all pattern to force custom 404 even in DEBUG mode (excluding admin so APPEND_SLASH still works)
     re_path(r'^(?!admin(?:/|$)).*$', views.custom_404),

@@ -12,6 +12,9 @@ const WEB_TOOL = /^\s*(flask|uvicorn|fastapi)(\s.*)?$/;
 const CHANGE_FOLDER = /^\s*cd(\s+(\S+))?\s*$/;
 
 const toTerminalText = (text) => text.replace(/\r?\n/g, '\r\n');
+// "DJANGO_SECRET_KEY must be set", "Set the API_KEY environment variable", "KeyError: 'API_KEY'"
+const MISSING_SETTING = /\b([A-Z][A-Z0-9_]{2,60})\b[^\n]{0,40}\b(must be set|is not set|is required|is missing|environment variable)/;
+const MISSING_KEY = /KeyError: '([A-Z][A-Z0-9_]{2,60})'/;
 
 // Splits a command line into words, keeping quoted words together.
 export function splitCommand(line) {
@@ -156,6 +159,20 @@ export class PythonSession {
     });
   }
 
+  // Projects often refuse to start without settings that live in their .env file, which
+  // CodeBmax never copies because it holds secrets. Say once where to add them instead.
+  #explainMissingSetting(text) {
+    const named = MISSING_SETTING.exec(text) ?? MISSING_KEY.exec(text);
+    if (!named) return;
+    const name = named[1];
+    this.explained ??= new Set();
+    if (this.explained.has(name)) return;
+    this.explained.add(name);
+    const debug = /DEBUG/.test(text) ? ' Turning on the project\'s debug setting, such as DJANGO_DEBUG=True, is often enough while you try it here.' : '';
+    this.terminal.writeln(`\x1b[33mCodeBmax: this project needs ${name}. Its .env file isn't copied, to keep secrets safe. `
+      + `Add it in Settings > Environment variables, then run the command again.${debug}\x1b[0m`);
+  }
+
   #failAll(message) {
     this.pending.forEach(({ reject }) => reject(new Error(message)));
     this.pending.clear();
@@ -167,6 +184,7 @@ export class PythonSession {
     if (data.type === 'output') {
       const text = toTerminalText(String(data.text ?? ''));
       this.terminal.write(data.stream === 'notice' ? `\x1b[90m${text}\x1b[0m` : text);
+      this.#explainMissingSetting(String(data.text ?? ''));
       return;
     }
     if (data.type === 'server') {
