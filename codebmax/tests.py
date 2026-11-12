@@ -85,13 +85,12 @@ class EditorPageTests(TestCase):
         self.assertEqual(directives["script-src"], "'self' 'wasm-unsafe-eval'")
         self.assertEqual(
             directives["connect-src"],
-            "'self' http://127.0.0.1:*",
+            "'self' https://cdn.jsdelivr.net https://pypi.org https://files.pythonhosted.org",
         )
         self.assertEqual(directives["frame-ancestors"], "'none'")
         # StackBlitz's engine and project previews are the only other sites, and only as frames.
         self.assertEqual(directives["frame-src"], "https://stackblitz.com https://*.webcontainer-api.io")
-        # The two frames above, and the Connect helper on 127.0.0.1.
-        self.assertEqual(csp.count("http"), 3)
+        self.assertEqual(csp.count("http"), 5)
         self.assertNotIn(" 'unsafe-eval'", csp)
 
     def test_csp_requires_trusted_types(self):
@@ -177,26 +176,10 @@ class ShippedAssetTests(TestCase):
             self.assertIsNone(banned.search(script.read_text(encoding="utf-8")), script.name)
 
     def test_only_the_github_module_makes_network_calls(self):
-        # local-terminal.js talks to the CodeBmax Connect helper, and only on 127.0.0.1 (below).
         banned = re.compile(r"\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource")
         for script in (STATIC_DIR / "js").glob("*.js"):
-            if script.name not in ("github-api.js", "local-terminal.js"):
+            if script.name != "github-api.js":
                 self.assertIsNone(banned.search(script.read_text(encoding="utf-8")), script.name)
-
-    def test_the_connect_terminal_only_talks_to_this_computer(self):
-        source = (STATIC_DIR / "js" / "local-terminal.js").read_text(encoding="utf-8")
-        self.assertEqual(len(re.findall(r"\bfetch\(", source)), 1)
-        self.assertIn("fetch(`http://127.0.0.1:${this.port}", source)
-        self.assertEqual(re.findall(r"https?://[\w.-]+", source), ["http://127.0.0.1"] * source.count("http://127.0.0.1"))
-
-    def test_connect_helper_trusts_only_this_site(self):
-        response = self.client.get(reverse("codebmax_connect_helper"))
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response["Content-Disposition"], 'attachment; filename="codebmax-connect.mjs"')
-        source = response.content.decode()
-        self.assertNotIn("__CODEBMAX_", source)
-        self.assertIn('const ALLOWED_ORIGINS = new Set(["', source)
-        self.assertIn("server.listen(port, '127.0.0.1'", source)
 
     def test_vendored_files_match_their_recorded_fingerprints(self):
         # Catches a library file being changed, added or removed without updating the

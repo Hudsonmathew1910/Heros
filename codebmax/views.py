@@ -1,13 +1,9 @@
 """CodeBmax views. Phase 1 serves one page, and the editor itself runs in the browser."""
 
-import json
 import logging
-from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.http import HttpResponse
 from django.db import DatabaseError
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -115,33 +111,6 @@ def editor(request):
             "pdfjs_worker": f"codebmax/vendor/pdfjs-{PDFJS_VERSION}/pdf.worker.min.mjs",
         },
     )
-
-
-CONNECT_AGENT_FILE = Path(__file__).resolve().parent / "connect_agent.mjs"
-
-
-def _site_origin(request):
-    """This site's origin: SITE_URL in production, or the address in use while developing."""
-    if settings.DEBUG:
-        return f"{request.scheme}://{request.get_host()}"
-    parts = urlsplit(settings.SITE_URL)
-    return f"{parts.scheme}://{parts.netloc}"
-
-
-@codebmax_headers
-@require_safe
-@ratelimit(key=_rate_key, rate="30/m", block=False)
-def connect_helper(request):
-    """The CodeBmax Connect helper, set to trust only this site. It holds no secrets."""
-    if getattr(request, "limited", False):
-        return HttpResponse("Too many requests.", status=429, content_type="text/plain")
-    site = _site_origin(request)
-    source = CONNECT_AGENT_FILE.read_text(encoding="utf-8")
-    source = source.replace("'__CODEBMAX_SITE__'", json.dumps(site))
-    source = source.replace("__CODEBMAX_ORIGINS__", json.dumps([site]))
-    response = HttpResponse(source, content_type="text/javascript; charset=utf-8")
-    response["Content-Disposition"] = 'attachment; filename="codebmax-connect.mjs"'
-    return response
 
 
 @codebmax_headers

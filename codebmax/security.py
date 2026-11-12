@@ -21,10 +21,8 @@ CONTENT_SECURITY_POLICY = "; ".join([
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self' data:",
     "img-src 'self' data: blob:",
-    # Python and its packages run in the sandbox frame (see sandbox.py), not on this page.
-    # 127.0.0.1 is the CodeBmax Connect helper on the user's own computer, which needs its
-    # own random code for every request.
-    "connect-src 'self' http://127.0.0.1:*",
+    # Pyodide's Python packages and pip. Scripts on this page still come only from Heros.
+    "connect-src 'self' https://cdn.jsdelivr.net https://pypi.org https://files.pythonhosted.org",
     # Monaco starts its workers from blob: URLs. Without this they run on the main
     # thread, which can freeze the page. Only scripts on this page can create them.
     "worker-src 'self' blob:",
