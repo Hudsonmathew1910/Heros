@@ -26,4 +26,5 @@ urlpatterns = [
     path("github/api/create_branch/", github_views.create_branch, name="codebmax_github_create_branch"),
     path("github/api/delete_branch/", github_views.delete_branch, name="codebmax_github_delete_branch"),
     path("gh/<str:owner>/<str:repo>/", views.open_repo_link, name="codebmax_open_repo"),
+    path("connect/codebmax-connect.mjs", views.connect_helper, name="codebmax_connect_helper"),
 ]

@@ -159,7 +159,8 @@ For a full Linux machine with real `git` and any language, use Open in Codespace
 | Django | Yes, tested | `pip install -r requirements.txt`, `python manage.py migrate`, then `python manage.py runserver` or Run on `manage.py`. SQLite only |
 | Flask | Yes, tested | `pip install flask`, then Run on a file that calls `app.run()`, or `flask run` |
 | FastAPI | Yes, tested | `pip install fastapi`, then `uvicorn main:app`, or Run on a file that calls `uvicorn.run(app)` |
-| Next.js App Router (`app/`) | No | The terminal's engine loses `AsyncLocalStorage` values. Edit here, run in Codespaces |
+| Next.js App Router (`app/`) | Not in the browser | The terminal's engine loses `AsyncLocalStorage` values. Use Your computer, or Codespaces |
+| Anything installed on the user's computer: Java, Go, Docker, PostgreSQL, `git` | Yes, through Your computer | See "Your computer (CodeBmax Connect)" |
 | Java, C, C++, Go, Rust, PHP | No | Open in Codespaces |
 | Real databases, such as Postgres and MySQL | No | Open in Codespaces |
 
@@ -172,6 +173,30 @@ Start one server at a time, and press Ctrl+C to stop it. `&` doesn't run a comma
 A server started in the terminal opens in a panel beside the code. When several are running, a menu switches between them, and New tab opens the page separately. The panel closes when the terminal restarts, and shows a message if the server stops.
 
 The page loads from a separate `webcontainer-api.io` address, and the address is checked before it's shown. It can't read the Heros page, and its sandbox stops it from navigating Heros away. A test confirms both.
+
+### Your computer (CodeBmax Connect)
+
+For anything the browser can't run (the Next.js App Router, real databases, Docker, Java, `git`), the terminal's **Your computer** mode runs commands on the user's own computer. Nothing runs on Heros, so it costs nothing and uses no server memory.
+
+1. The user downloads the helper from the terminal panel (`/codebmax/connect/codebmax-connect.mjs`) into their project folder. It's one file that needs only Node.js 18 or newer.
+2. They run `node codebmax-connect.mjs` there. It prints a link, `<site>/codebmax/#connect=<port>.<code>`, and the same code to paste.
+3. Opening the link connects that tab. Typing `exit`, or Ctrl+C in the helper's window, disconnects.
+
+Commands run one at a time per terminal, through the computer's normal shell (`cmd.exe` on Windows, `$SHELL` elsewhere), in the folder the helper started in. `cd` changes folder. Typing while a program runs sends the text to that program, and Ctrl+C stops it with everything it started. Run and the Project button use this mode when it's active, without `--webpack`, because Turbopack works natively. `localhost` links open in a new tab, because the server is really on the computer.
+
+**Security** (`codebmax/connect_agent.mjs`, `js/local-terminal.js`):
+
+| Control | How it's done |
+|---|---|
+| Reach | Listens only on `127.0.0.1`, so other computers can't connect |
+| Who may use it | A random 256-bit code, made fresh each time the helper starts and compared in constant time. After 50 wrong codes it stops |
+| Which websites | Only the Heros origin written into the file when it was downloaded. Any other `Origin` is refused before anything else happens, with no CORS headers |
+| DNS rebinding | The `Host` header must be `127.0.0.1:<port>` or `localhost:<port>` |
+| The code in the browser | Taken out of the address as soon as the page loads, and kept in `sessionStorage` for that tab only. It's sent only to `127.0.0.1`, which the CSP allows as `connect-src http://127.0.0.1:*` |
+| Visibility | The helper prints every command it runs |
+| Limits | 8 terminals, 64 KB requests, 8 KB commands, 1 MB of buffered output |
+
+Commands run with the user's permissions and can change any file they can, and the steps say so. Full-screen programs such as `vim` and `top` don't work, because there's no PTY. Chrome may ask the user to allow the site to reach devices on their network the first time. The page's `connect-src` no longer lists PyPI or jsDelivr, since Python runs only in the sandbox.
 
 ### The Python sandbox
 
@@ -385,6 +410,7 @@ codebmax/
   views.py, urls.py, apps.py, models.py, tests.py, test_github.py
   security.py                Security headers and CSP
   sandbox.py, sandbox_urls.py  The Python sandbox origin: its two files and the host guard
+  connect_agent.mjs          The CodeBmax Connect helper, served with this site's address filled in
   test_sandbox.py            Tests for the sandbox host
   github_views.py            GitHub sign-in and JSON API
   github_client.py           The only code that talks to GitHub
@@ -408,6 +434,7 @@ codebmax/
     js/static-server.js      Small server for Run on HTML, runs in the sandbox
     js/terminal-python.js    Line editor for the Python terminal, and its link to the sandbox
     js/sandbox-bridge.js     Runs on the sandbox origin: Python's worker, restarts and cookies
+    js/local-terminal.js     The Your computer terminal, talking to the helper on 127.0.0.1
     js/sandbox-sw.js         The sandbox's service worker, served at /__codebmax/sw.js
     js/python-worker.js      Pyodide, pip, and running WSGI and ASGI apps
     js/terminal-files.js     Chooses files for terminals and filters secrets

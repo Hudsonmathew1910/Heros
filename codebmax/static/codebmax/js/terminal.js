@@ -7,6 +7,7 @@ import { normalizePath } from './paths.js';
 import { preferences } from './storage.js';
 import { buildMountTree, collectTerminalFiles, isSecretPath } from './terminal-files.js';
 import { PythonSession } from './terminal-python.js';
+import { clearPairing, LocalSession, parsePairing, readPairing, savePairing } from './local-terminal.js';
 import { STATIC_SERVER_PATH, STATIC_SERVER_PORT, STATIC_SERVER_SOURCE } from './static-server.js';
 import { settings } from './settings.js';
 import { byId, showDialog, toast } from './ui.js';
@@ -75,7 +76,7 @@ export class TerminalPanel {
     this.panel = byId('terminalPanel');
     this.active = null;
     this.libraries = null;
-    this.sessions = { node: null, python: null };
+    this.sessions = { node: null, python: null, local: null };
     this.nextShellNumber = 1;
     this.setupResizer();
     window.addEventListener('resize', () => this.fit());
@@ -121,6 +122,9 @@ export class TerminalPanel {
     byId('terminalSwitch').textContent = kind === 'python' ? 'Full terminal' : 'Python only';
     byId('nodeTerminal').hidden = kind !== 'node';
     byId('pythonTerminal').hidden = kind !== 'python';
+    byId('localTerminal').hidden = kind !== 'local';
+    byId('localConnect').hidden = true;
+    byId('terminalLocal').setAttribute('aria-pressed', String(kind === 'local'));
     byId('terminalError').hidden = true;
 
     const needsConsent = kind === 'node' && !this.sessions.node && preferences.get(SHELL_CONSENT, '') !== 'yes';
@@ -139,7 +143,86 @@ export class TerminalPanel {
       this.setStatus(session.statusText ?? '');
       return Promise.resolve();
     }
+    if (kind === 'local') return this.startLocal();
     return kind === 'node' ? this.startNode() : this.startPython();
+  }
+
+  // ── Your computer, through the CodeBmax Connect helper ──────────────────────
+
+  showConnectSteps(error = '') {
+    byId('localTerminal').hidden = true;
+    byId('localConnect').hidden = false;
+    byId('connectError').textContent = error;
+    byId('connectError').hidden = !error;
+    this.setStatus('');
+  }
+
+  async startLocal() {
+    const pairing = readPairing();
+    if (!pairing) {
+      this.showConnectSteps();
+      return;
+    }
+    if (this.startingLocal) return;
+    this.startingLocal = true;
+    const session = { kind: 'local' };
+    try {
+      this.setStatus('Connecting to your computer...');
+      byId('localTerminal').hidden = false;
+      Object.assign(session, await this.createTerminal('localTerminal'));
+      session.local = new LocalSession({ terminal: session.terminal, ...pairing });
+      session.local.onExit = () => this.disconnectLocal();
+      session.local.onDisconnect = () => {
+        if (this.sessions.local === session) this.setStatus('Disconnected');
+      };
+      await session.local.start(await this.app.getProjectEnv());
+      this.sessions.local = session;
+      session.statusText = `Your computer: ${session.local.folder}`;
+      this.app.ledger.add('Your computer', 'Connected to the CodeBmax Connect helper on 127.0.0.1. Commands ran on your computer');
+      if (this.active === 'local') {
+        this.setStatus(session.statusText);
+        this.fit();
+        session.terminal.focus();
+      }
+    } catch (error) {
+      console.error('CodeBmax could not connect to the helper', error);
+      session.local?.stop();
+      session.terminal?.dispose();
+      if (error.status === 401) clearPairing();
+      this.showConnectSteps(error.status === 401
+        ? error.message
+        : "Couldn't reach the helper. Check that its window is still open, then try again. Chrome may ask to allow access to devices on your network: allow it for this site.");
+    } finally {
+      this.startingLocal = false;
+    }
+  }
+
+  async connectFromInput() {
+    const pairing = parsePairing(byId('connectCode').value);
+    if (!pairing) {
+      this.showConnectSteps('That code doesn\'t look right. Copy the line that starts with a number, such as 47821.Abc...');
+      return;
+    }
+    byId('connectCode').value = '';
+    savePairing(pairing);
+    await this.show('local');
+  }
+
+  // Ends this tab's connection but keeps the code, so Restart reconnects.
+  stopLocal() {
+    const session = this.sessions.local;
+    this.sessions.local = null;
+    session?.local.stop();
+    session?.terminal.dispose();
+  }
+
+  disconnectLocal() {
+    const session = this.sessions.local;
+    this.sessions.local = null;
+    clearPairing();
+    session?.local.stop();
+    session?.terminal.dispose();
+    if (this.active === 'local') this.showConnectSteps();
   }
 
   acceptNode() {
@@ -190,7 +273,8 @@ export class TerminalPanel {
       return;
     }
     const local = ['localhost', '127.0.0.1', '0.0.0.0', '[::1]'].includes(url.hostname);
-    if (!local) {
+    // On the user's own computer, localhost is real, so the page opens in a tab.
+    if (!local || this.active === 'local') {
       window.open(url.href, '_blank', 'noopener,noreferrer');
       return;
     }
@@ -468,6 +552,13 @@ export class TerminalPanel {
   async runScript(name) {
     if (!/^[\w:.-]+$/.test(name)) return;
     if (!(await this.app.saveAll())) return;
+    // On the user's own computer everything native works, Turbopack included, so no flags.
+    if (this.active === 'local' && this.sessions.local) {
+      if (!this.sessions.local.local.runCommand(`npm run ${name}`)) {
+        toast('A command is still running on your computer. Press Ctrl+C in the terminal to stop it.', 'warning');
+      }
+      return;
+    }
     await this.show('node');
     const session = this.sessions.node;
     if (!session) {
@@ -813,6 +904,7 @@ export class TerminalPanel {
     const kind = this.active;
     if (!kind) return;
     if (kind === 'node') await this.stopNode();
+    else if (kind === 'local') this.stopLocal();
     else this.stopPython();
     byId('terminalError').hidden = true;
     await this.show(kind);
@@ -839,6 +931,14 @@ export class TerminalPanel {
       return;
     }
     if (!(await this.app.saveActiveFile())) return;
+
+    // Connected to the user's computer: run it there, with whatever is installed there.
+    if (this.active === 'local' && this.sessions.local) {
+      if (!this.sessions.local.local.runCommand(`${isPython ? 'python' : 'node'} "${file.path}"`)) {
+        toast('A command is still running on your computer. Press Ctrl+C in the terminal to stop it.', 'warning');
+      }
+      return;
+    }
 
     const shellAllowed = this.sessions.node || preferences.get(SHELL_CONSENT, '') === 'yes';
     // Python in the sandbox has pip and runs Django, Flask and FastAPI apps. A web app always

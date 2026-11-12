@@ -32,6 +32,7 @@ import {
   FileViewer, isImagePath, isMarkdownPath, isPdfPath, isSvgPath,
 } from './viewers.js';
 import { createZip } from './zip.js';
+import { takePairingFromAddress } from './local-terminal.js';
 
 const SCRATCH_ID = 'scratch';
 const appRoot = byId('cbApp');
@@ -1319,6 +1320,8 @@ const actions = {
   'preview-reload': () => previewPanel?.reload(),
   'terminal-switch': () => terminal?.switchMode(),
   'terminal-python': () => terminal?.show('python'),
+  'terminal-local': () => terminal?.show('local'),
+  'local-connect': () => terminal?.connectFromInput(),
   'terminal-accept-node': () => terminal?.acceptNode(),
   'terminal-restart': () => terminal?.restart(),
   'run-file': runFile,
@@ -1597,6 +1600,8 @@ function createEditor() {
 }
 
 async function start() {
+  // The CodeBmax Connect helper's link carries its code in the address. It's taken out first.
+  const connectPairing = takePairingFromAddress();
   setupGlobalErrorHandling();
   setupCommands();
   setupResizer();
@@ -1655,6 +1660,19 @@ async function start() {
   await guard(() => opener.renderReopenButton());
   if (!(await guard(openFromAddress))) await guard(restoreLastSession);
   if (githubPanel.handleCallbackResult()) await guard(() => showSidebarView('github'));
+  byId('connectCode').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') guard(() => terminal.connectFromInput());
+  });
+  if (connectPairing) await guard(() => terminal.show('local'));
+  // The helper's link may be opened in a tab that already shows CodeBmax. Only the part
+  // after # changes then, which doesn't reload the page.
+  window.addEventListener('hashchange', () => {
+    if (!window.location.hash.startsWith('#connect=')) return;
+    if (takePairingFromAddress()) {
+      terminal.stopLocal();
+      guard(() => terminal.show('local'));
+    }
+  });
 }
 
 start();

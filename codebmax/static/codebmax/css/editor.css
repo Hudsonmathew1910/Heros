@@ -693,6 +693,23 @@ kbd { color: var(--text-muted); font: 11px var(--cb-font); }
 .cb-term-notice h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
 .cb-term-notice p { max-width: 640px; margin: 0 0 8px; color: var(--text-2); }
 .cb-term-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.cb-connect-steps { max-width: 640px; margin: 4px 0 10px; padding-left: 20px; color: var(--text-2); }
+.cb-connect-steps li { margin: 3px 0; }
+.cb-connect-steps code { padding: 1px 5px; border-radius: 4px; background: var(--hover); color: var(--text); }
+.cb-connect-form { display: flex; gap: 8px; max-width: 520px; }
+.cb-connect-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg, transparent);
+  color: var(--text);
+  font: 12px ui-monospace, Menlo, Consolas, monospace;
+}
+.cb-connect-error { margin-top: 8px !important; color: var(--danger) !important; }
+.cb-term-fine { margin-top: 12px !important; font-size: 12px; }
+#terminalLocal[aria-pressed="true"] { background: var(--active); color: var(--text); }
 
 /* ── Agent panel ───────────────────────────────────────────── */
 .cb-agent {

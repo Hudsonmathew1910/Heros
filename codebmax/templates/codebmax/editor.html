@@ -219,6 +219,7 @@
           <button type="button" class="cb-btn cb-btn-quiet cb-btn-small" id="terminalDeleted" data-action="terminal-review-deleted" hidden></button>
           <div class="cb-term-actions">
             <button type="button" class="cb-btn cb-btn-quiet" id="terminalSwitch" data-action="terminal-switch" title="Switch between the full terminal and the private Python-only terminal">Python only</button>
+            <button type="button" class="cb-btn cb-btn-quiet" id="terminalLocal" data-action="terminal-local" aria-pressed="false" title="Run commands on your own computer, through the free CodeBmax Connect helper">Your computer</button>
             <button type="button" class="cb-btn cb-btn-quiet" data-action="terminal-restart">Restart</button>
             <button type="button" class="cb-icon-btn" data-action="toggle-terminal" aria-label="Close the terminal">&times;</button>
           </div>
@@ -226,6 +227,24 @@
         <div class="cb-term-body">
           <div class="cb-term-host" id="nodeTerminal" hidden></div>
           <div class="cb-term-host" id="pythonTerminal" hidden></div>
+          <div class="cb-term-host" id="localTerminal" hidden></div>
+
+          <div class="cb-term-notice" id="localConnect" hidden>
+            <h3>Use your own computer</h3>
+            <p>Run commands on your computer, in your project folder, with everything installed there: git, Docker, Java, real databases, and Next.js with Turbopack. It's free, and nothing runs on Heros.</p>
+            <ol class="cb-connect-steps">
+              <li>Install Node.js 18 or newer from nodejs.org, if it isn't installed.</li>
+              <li><a href="{% url 'codebmax_connect_helper' %}" download="codebmax-connect.mjs">Download the CodeBmax Connect helper</a>, and put it in your project folder.</li>
+              <li>In that folder, run <code>node codebmax-connect.mjs</code></li>
+              <li>Open the link it prints, or paste its code here:</li>
+            </ol>
+            <div class="cb-connect-form">
+              <input type="text" id="connectCode" placeholder="47821.Abc..." aria-label="Code from the helper" autocomplete="off" spellcheck="false" maxlength="2000" />
+              <button type="button" class="cb-btn" data-action="local-connect">Connect</button>
+            </div>
+            <p class="cb-connect-error" id="connectError" role="alert" hidden></p>
+            <p class="cb-term-fine">Commands run with your permissions and can change any file you can. Connect only a helper you started yourself. The helper lists every command it runs. Press Ctrl+C in its window, or type exit here, to disconnect.</p>
+          </div>
 
           <div class="cb-term-notice" id="nodeConsent" hidden>
             <h3>Start the terminal?</h3>
