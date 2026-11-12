@@ -383,7 +383,73 @@ def _changed_files(limit=200):
                     return json.dumps(changed)
     return json.dumps(changed)
 
+# Some packages are published only as source code, with no wheel micropip can install.
+# Most of those are plain Python, which needs no building: their package folders can be
+# copied in as they are. Packages with C, Cython or Rust code still can't run here.
+_NATIVE_SOURCE = (".c", ".cc", ".cpp", ".cxx", ".pyx", ".pxd", ".rs", ".f", ".f90", ".go")
+_NOT_PACKAGES = {"test", "tests", "testing", "docs", "doc", "examples", "example", "benchmarks", "scripts", "build"}
+
+async def _install_from_source(requirement):
+    import io, re, site, tarfile, zipfile
+    from pyodide.http import pyfetch
+    match = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*(?:==\s*([A-Za-z0-9._+!-]+))?\s*$", requirement)
+    if not match:
+        return "unsupported"
+    name, version = match.group(1), match.group(2)
+    response = await pyfetch("https://pypi.org/pypi/%s/%s/json" % (name, version) if version else "https://pypi.org/pypi/%s/json" % name)
+    if not response.ok:
+        return "unsupported"
+    data = await response.json()
+    sources = [item for item in data.get("urls", []) if item.get("packagetype") == "sdist"]
+    if not sources:
+        return "unsupported"
+    archive = await (await pyfetch(sources[0]["url"])).bytes()
+    if sources[0]["filename"].endswith(".zip"):
+        bundle = zipfile.ZipFile(io.BytesIO(archive))
+        members = [(info.filename, (lambda info=info: bundle.read(info))) for info in bundle.infolist() if not info.is_dir()]
+    else:
+        bundle = tarfile.open(fileobj=io.BytesIO(archive))
+        members = [(info.name, (lambda info=info: bundle.extractfile(info).read())) for info in bundle.getmembers() if info.isfile()]
+    if any(path.lower().endswith(_NATIVE_SOURCE) for path, _ in members):
+        return "native"
+    # Paths inside look like name-1.0/package/module.py, or name-1.0/src/package/module.py.
+    files = {}
+    for path, read in members:
+        parts = path.replace("\\", "/").split("/")[1:]
+        if parts and parts[0] == "src":
+            parts = parts[1:]
+        if len(parts) < 2 or any(part in ("", ".", "..") for part in parts):
+            continue
+        files["/".join(parts)] = read
+    packages = {path.split("/")[0] for path in files if path.endswith("/__init__.py") and path.count("/") == 1}
+    packages -= _NOT_PACKAGES
+    if not packages:
+        return "unsupported"
+    target = site.getsitepackages()[0]
+    for path, read in files.items():
+        if path.split("/")[0] in packages:
+            full = os.path.join(target, *path.split("/"))
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "wb") as handle:
+                handle.write(read())
+    real_version = data["info"]["version"]
+    metadata = os.path.join(target, "%s-%s.dist-info" % (name.replace("-", "_"), real_version))
+    os.makedirs(metadata, exist_ok=True)
+    with open(os.path.join(metadata, "METADATA"), "w", encoding="utf-8") as handle:
+        handle.write("Metadata-Version: 2.1\nName: %s\nVersion: %s\n" % (name, real_version))
+    with open(os.path.join(metadata, "INSTALLER"), "w", encoding="utf-8") as handle:
+        handle.write("codebmax\n")
+    # Its own dependencies, without extras or ones limited to other platforms.
+    needs = []
+    for line in data["info"].get("requires_dist") or []:
+        if ";" in line and "extra" in line.split(";", 1)[1]:
+            continue
+        needs.append(line.split(";", 1)[0].replace(" ", "").replace("(", "").replace(")", ""))
+    return json.dumps({"version": real_version, "needs": needs})
+
 def _requirements(path):
+    if not os.path.isfile(path):
+        raise FileNotFoundError(path)
     names = []
     with open(path, encoding="utf-8") as handle:
         for line in handle:
@@ -454,8 +520,32 @@ async function installOne(micropip, name) {
   }
   // Packages published only as source code, or with native code, have no browser version.
   const noWheel = /missing wheels|Can't find a pure Python 3 wheel|No matching distribution/i.test(String(error?.message ?? error));
-  if (!noWheel) self.postMessage({ type: 'output', stream: 'stderr', text: `Couldn't install ${name}: ${lastLine(error)}\n` });
-  return noWheel ? 'unavailable' : 'failed';
+  if (!noWheel) {
+    self.postMessage({ type: 'output', stream: 'stderr', text: `Couldn't install ${name}: ${lastLine(error)}\n` });
+    return 'failed';
+  }
+  return (await installFromSource(micropip, name)) ? 'installed' : 'unavailable';
+}
+
+// A package with no browser wheel: if it's plain Python, its source code works as it is.
+async function installFromSource(micropip, name) {
+  let result;
+  try {
+    result = await callPython('_install_from_source', name);
+  } catch (error) {
+    return false;
+  }
+  if (!String(result).startsWith('{')) return false;
+  const { version, needs } = JSON.parse(result);
+  for (const need of needs) {
+    try {
+      await micropip.install(need);
+    } catch (error) {
+      // A missing dependency shows up clearly when the package is imported.
+    }
+  }
+  self.postMessage({ type: 'output', stream: 'stdout', text: `Installed ${name} ${version} from its source code, because it has no ready-made browser package.\n` });
+  return true;
 }
 
 const handlers = {
@@ -463,7 +553,11 @@ const handlers = {
     let wanted = names;
     const skipped = [];
     if (requirements) {
-      wanted = JSON.parse(callPython('_requirements', requirements));
+      try {
+        wanted = JSON.parse(callPython('_requirements', requirements));
+      } catch (error) {
+        throw new Error(`There's no file named ${requirements} here. Use pip install -r requirements.txt for a requirements file, or pip install <package> for one package.`);
+      }
       wanted = wanted.filter((name) => {
         if (!SKIPPED_REQUIREMENTS.test(name)) return true;
         skipped.push(name);
