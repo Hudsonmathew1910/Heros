@@ -46,6 +46,29 @@ const KNOWN_PROBLEMS = [
   },
 ];
 
+// The shell's pip: it asks CodeBmax, through an escape sequence the terminal doesn't show,
+// to run the same command in the Python terminal.
+const COMMANDS_DIR = '.codebmax/bin';
+const PIP_COMMAND = `#!/usr/bin/env node
+const argv = ['pip', ...process.argv.slice(2)];
+console.log('\\x1b[90mpip runs in the Python terminal, which has your packages. Switching to it...\\x1b[0m');
+process.stdout.write('\\x1b]1337;CodeBmax=' + Buffer.from(JSON.stringify(argv)).toString('base64') + '\\x07');
+`;
+const HAND_OVER = /\x1b\]1337;CodeBmax=([A-Za-z0-9+/=]{1,4000})\x07/;
+const SAFE_WORD = /^[\w@./:=<>!~,[\]+-]{1,300}$/;
+const MISSING_MODULE = /No module named '(django|flask|fastapi|uvicorn|numpy|pandas|requests|sklearn|scipy|pydantic|[\w.]+)'|Couldn't import Django/;
+
+// The command on the last prompt line, such as "python manage.py migrate".
+function lastShellCommand(terminal) {
+  const buffer = terminal.buffer.active;
+  for (let index = buffer.length - 1; index >= Math.max(0, buffer.length - 200); index -= 1) {
+    const text = buffer.getLine(index)?.translateToString(true) ?? '';
+    const at = text.indexOf('❯ ');
+    if (at > -1 && text.slice(at + 2).trim()) return text.slice(at + 2).trim();
+  }
+  return null;
+}
+
 function explainKnownProblem(terminal, data, hinted) {
   const text = typeof data === 'string' ? data : '';
   for (const problem of KNOWN_PROBLEMS) {
@@ -93,7 +116,17 @@ export class TerminalPanel {
     this.panel.hidden = false;
     byId('terminalResizer').hidden = false;
     byId('terminalToggle').setAttribute('aria-pressed', 'true');
-    return this.show(this.active ?? 'node');
+    return this.active ? this.show(this.active) : this.defaultKind().then((kind) => this.show(kind));
+  }
+
+  // A Python project (manage.py, requirements.txt or pyproject.toml, and no package.json)
+  // opens in the Python terminal, which has pip and runs Django, Flask and FastAPI.
+  async defaultKind() {
+    if (!this.urls.previewOrigin) return 'node';
+    const files = await this.app.getWorkspace().listAllFiles().catch(() => []);
+    const names = new Set(files.filter((path) => !path.includes('/')));
+    const python = ['manage.py', 'requirements.txt', 'pyproject.toml'].some((name) => names.has(name));
+    return python && !names.has('package.json') ? 'python' : 'node';
   }
 
   close() {
@@ -316,8 +349,10 @@ export class TerminalPanel {
         this.showError('The terminal hit an error. Use Restart to try again.');
       });
       this.watchFiles(session);
+      await this.installCommands(session);
+      session.binPath = `/home/${folder}/${COMMANDS_DIR}`;
       const first = await this.addShell(session);
-      first.terminal.writeln('\x1b[90mA private copy of your project. node, npm and python work here.\x1b[0m');
+      first.terminal.writeln('\x1b[90mA private copy of your project. node, npm, pip and python work here.\x1b[0m');
       first.terminal.writeln('\x1b[90mChanged files return to the editor. For git, use Commit & push.\x1b[0m');
       first.terminal.writeln('');
       this.sessions.node = session;
@@ -500,12 +535,65 @@ export class TerminalPanel {
     await pane.send(command);
   }
 
+  // ── Python from the shell ──────────────────────────────────────────────────
+  // The shell's own python can't install packages, and has no Django or Flask. So pip, and a
+  // python command that fails for a missing module, run in the Python terminal instead,
+  // which has pip and runs web apps. To the user it's one terminal that works.
+
+  async installCommands(session) {
+    const { container } = session;
+    await container.fs.mkdir(COMMANDS_DIR, { recursive: true });
+    for (const name of ['pip', 'pip3']) {
+      await container.fs.writeFile(`${COMMANDS_DIR}/${name}`, PIP_COMMAND);
+    }
+    const chmod = await container.spawn('chmod', ['+x', `${COMMANDS_DIR}/pip`, `${COMMANDS_DIR}/pip3`], { output: false });
+    await chmod.exit;
+  }
+
+  watchForPython(pane, data) {
+    if (typeof data !== 'string') return;
+    // pip asked for its command to run in the Python terminal.
+    const handOver = HAND_OVER.exec(data);
+    if (handOver) {
+      let argv = null;
+      try {
+        argv = JSON.parse(atob(handOver[1]));
+      } catch (error) {
+        return;
+      }
+      if (Array.isArray(argv) && argv.every((word) => typeof word === 'string' && SAFE_WORD.test(word))) {
+        this.runInPythonTerminal(argv.join(' '));
+      }
+      return;
+    }
+    // The shell's python failed for a module only the Python terminal has, such as django.
+    if (!MISSING_MODULE.test(data)) return;
+    const command = lastShellCommand(pane.terminal);
+    if (!command || !/^python3?\s+\S/.test(command) || command === pane.lastHandedOver) return;
+    pane.lastHandedOver = command;
+    pane.terminal.writeln('\r\n\x1b[90mCodeBmax: running this in the Python terminal, which has pip and runs Django, Flask and FastAPI.\x1b[0m');
+    this.runInPythonTerminal(command);
+  }
+
+  async runInPythonTerminal(line) {
+    if (!this.urls.previewOrigin) return;
+    await this.show('python');
+    this.sessions.python?.python.submitLine(line);
+  }
+
   // ── A shell's process ──────────────────────────────────────────────────────
 
   async spawnShell(session, pane) {
     const { terminal } = pane;
     const { container } = session;
-    const env = await this.app.getProjectEnv();
+    const env = {
+      ...(await this.app.getProjectEnv()),
+      // CodeBmax's own commands, such as pip, come first.
+      PATH: `${session.binPath}:/bin:/usr/bin:/usr/local/bin`,
+      // Next.js 16 defaults to Turbopack, which can't run here. This makes every
+      // next dev and next build use Webpack, however they're started.
+      IS_WEBPACK_TEST: '1',
+    };
     const shell = await container.spawn('jsh', { env, terminal: { cols: terminal.cols, rows: terminal.rows } });
     const writer = shell.input.getWriter();
     const hinted = new Set();
@@ -513,6 +601,7 @@ export class TerminalPanel {
       write: (data) => {
         terminal.write(data);
         explainKnownProblem(terminal, data, hinted);
+        this.watchForPython(pane, data);
       },
     })).catch(() => {});
     // One write at a time, with bursts sent together, because separate messages

@@ -85,12 +85,13 @@ class EditorPageTests(TestCase):
         self.assertEqual(directives["script-src"], "'self' 'wasm-unsafe-eval'")
         self.assertEqual(
             directives["connect-src"],
-            "'self' https://cdn.jsdelivr.net https://pypi.org https://files.pythonhosted.org",
+            "'self'",
         )
         self.assertEqual(directives["frame-ancestors"], "'none'")
         # StackBlitz's engine and project previews are the only other sites, and only as frames.
         self.assertEqual(directives["frame-src"], "https://stackblitz.com https://*.webcontainer-api.io")
-        self.assertEqual(csp.count("http"), 5)
+        # Only the two frames above. Python's downloads happen in the sandbox frame.
+        self.assertEqual(csp.count("http"), 2)
         self.assertNotIn(" 'unsafe-eval'", csp)
 
     def test_csp_requires_trusted_types(self):

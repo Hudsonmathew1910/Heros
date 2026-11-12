@@ -80,7 +80,7 @@ Django, codebmax app
 | Privacy ledger | The status bar shows when code left this browser and where it went: the terminal engine, GitHub through Heros, or Python package downloads |
 | Terminal deletion review | A file deleted by a terminal command stays in the project until you approve the deletion |
 | Clickable errors | `file:line` references and Python tracebacks in the terminal open that file at that line. Only real project files become links. A `localhost` address a server prints opens in the Preview panel, because that server runs inside the browser, not on your computer |
-| Next.js | Next.js 16 uses Turbopack by default, which needs native code the browser terminal can't load. The Project button adds `--webpack` to `next dev` and `next build` scripts. When typing commands yourself, use `npm run dev -- --webpack`. Only the Pages Router runs: WebContainers loses `AsyncLocalStorage` values after an `await`, so App Router pages fail with "Expected workStore to be initialized". The terminal prints an explanation under that error, under the Turbopack error, and under "Could not find a production build" |
+| Next.js | Next.js 16 uses Turbopack by default, which needs native code the browser terminal can't load. Every shell sets `IS_WEBPACK_TEST=1`, which Next.js reads as "use Webpack", so a plain `npm run dev` works. Only the Pages Router runs: WebContainers loses `AsyncLocalStorage` values after an `await`, so App Router pages fail with "Expected workStore to be initialized". The terminal prints an explanation under that error, under the Turbopack error, and under "Could not find a production build" |
 | Repository links | `/codebmax/gh/<owner>/<repo>/` opens a repository directly, and Copy link in the GitHub tab produces one |
 | Device preview | The preview panel switches between full width, tablet and phone |
 
@@ -143,6 +143,10 @@ It isn't a shell on the user's computer, because a web page isn't allowed to run
 - **Deletions don't come back**, so a stray `rm -rf` can't wipe a real folder or uncommitted work. Delete files in the explorer instead.
 - `node_modules`, `.git`, build folders and secret-looking files don't come back.
 - `git` isn't available, so use Commit & push.
+- **Python feels like one terminal.** The shell's own `python` can't install packages, so:
+  - `pip` and `pip3` are small commands CodeBmax adds (in `.codebmax/bin`, which never comes back to the project). They hand the command to the Python terminal and switch to it.
+  - A `python ...` command that fails for a missing module, such as `django`, is run again in the Python terminal.
+  - A project with `manage.py`, `requirements.txt` or `pyproject.toml` and no `package.json` opens the Python terminal first.
 
 For a full Linux machine with real `git` and any language, use Open in Codespaces from the GitHub tab.
 
@@ -155,7 +159,8 @@ For a full Linux machine with real `git` and any language, use Open in Codespace
 | Node web servers | Yes, tested | Start it in the terminal, and it opens in the preview |
 | React with Vite | Yes, tested | `npm install`, then `npm run dev`. Saving updates the preview |
 | Express | Yes, tested | `npm install`, then `node yourfile.js` |
-| Python scripts, with `pip` packages such as numpy and pandas | Yes, tested | Run, or the Python terminal |
+| Next.js (Pages Router) | Yes, tested | `npm install`, then `npm run dev` |
+| Python scripts, with `pip` packages such as numpy and pandas | Yes, tested | Run, or the terminal |
 | Django | Yes, tested | `pip install -r requirements.txt`, `python manage.py migrate`, then `python manage.py runserver` or Run on `manage.py`. SQLite only |
 | Flask | Yes, tested | `pip install flask`, then Run on a file that calls `app.run()`, or `flask run` |
 | FastAPI | Yes, tested | `pip install fastapi`, then `uvicorn main:app`, or Run on a file that calls `uvicorn.run(app)` |

@@ -107,6 +107,11 @@ export class PythonSession {
     return this.#call('mount', { files });
   }
 
+  // Runs a line as if it were typed here, after anything still running or waiting.
+  submitLine(text) {
+    this.#handleInput(`${String(text).replace(/[\r\n]+/g, ' ')}\r`);
+  }
+
   remove(path) {
     return this.#call('remove', { path });
   }
