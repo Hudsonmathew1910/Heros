@@ -11,6 +11,11 @@ class GitHubConnection(models.Model):
     github_login = models.CharField(max_length=39)
     github_id = models.BigIntegerField()
     scopes = models.CharField(max_length=255, blank=True)
+    # GitHub App tokens expire after 8 hours and are renewed with the refresh token.
+    # OAuth app tokens don't expire, so these stay empty for them.
+    refresh_token = EncryptedTextField(blank=True, default="")
+    token_expires_at = models.DateTimeField(null=True, blank=True)
+    refresh_expires_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

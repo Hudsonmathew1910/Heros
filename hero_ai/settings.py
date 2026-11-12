@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 
 from pathlib import Path
 import os
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 from cryptography.fernet import Fernet
 
@@ -76,7 +77,17 @@ AUTH_USER_MODEL = 'auth.User'  # Use default Django user model
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-fallback-key-change-in-production')
+# There's deliberately no fallback in production. A key written in this file is public,
+# and anyone who has it can forge sessions, so the site refuses to start without one.
+SECRET_KEY = os.getenv('SECRET_KEY', '')
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = 'django-insecure-development-only-key'
+    else:
+        raise ImproperlyConfigured(
+            'SECRET_KEY is not set. Generate one with: python -c "from django.core.management.utils '
+            'import get_random_secret_key; print(get_random_secret_key())" and add it to the environment.'
+        )
 
 ALLOWED_HOSTS = [h.strip() for h in os.getenv('ALLOWED_HOSTS', '127.0.0.1,localhost,hero-s-ai.alwaysdata.net,www.hero-s-ai.alwaysdata.net').split(',') if h.strip()]
 if 'hero-s-ai.alwaysdata.net' not in ALLOWED_HOSTS:
@@ -90,7 +101,18 @@ if os.getenv('RENDER_EXTERNAL_URL'):
 # Trust the X-Forwarded-Proto header for HTTPS
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
+# HSTS tells browsers to use HTTPS only for this site. It starts at one hour, so a
+# mistake can't lock visitors out for long. Once HTTPS is confirmed working, raise
+# SECURE_HSTS_SECONDS in the environment step by step, to a week, then a year (31536000).
+SECURE_HSTS_SECONDS = 0 if DEBUG else int(os.getenv('SECURE_HSTS_SECONDS', '3600'))
+SECURE_HSTS_INCLUDE_SUBDOMAINS = False
+SECURE_HSTS_PRELOAD = False
+SECURE_CONTENT_TYPE_NOSNIFF = True
+
 INSTALLED_APPS = [
+    # WhiteNoise serves static files in development too, with the same headers as production.
+    # CodeBmax's Python sandbox loads them from another origin, which needs WhiteNoise's CORS header.
+    'whitenoise.runserver_nostatic',
     'corsheaders',
     'jazzmin',
     'django.contrib.admin',
@@ -109,6 +131,9 @@ MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',  # Serve static files in production
+    # Keeps CodeBmax's Python sandbox host to its own two files. Runs before sessions,
+    # so that host never gets a Heros cookie.
+    'codebmax.sandbox.PreviewHostMiddleware',
     'hero_ai.middleware.RequestSizeLimitMiddleware',
     'hero_ai.middleware.RequestMetricsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -147,6 +172,22 @@ GOOGLE_CLIENT_SECRET = os.getenv('GOOGLE_CLIENT_SECRET', '')
 # GitHub OAuth app for CodeBmax. The GitHub features stay off until both are set.
 GITHUB_CLIENT_ID = os.getenv('GITHUB_CLIENT_ID', '')
 GITHUB_CLIENT_SECRET = os.getenv('GITHUB_CLIENT_SECRET', '')
+# Set to the GitHub App's URL name (github.com/apps/<slug>) to use a GitHub App instead
+# of an OAuth app. Users then choose which repositories CodeBmax can reach, and tokens expire.
+GITHUB_APP_SLUG = os.getenv('GITHUB_APP_SLUG', '')
+
+# CodeBmax runs Python, and previews Python web apps, on this separate origin, so code from
+# a project can't use the visitor's Heros session. It must be a different host from the site,
+# for example https://codebmax-preview.alwaysdata.net. Python stays off in production until
+# it's set. Locally, http://preview.localhost:<port> is used without any setting.
+CODEBMAX_PREVIEW_ORIGIN = os.getenv('CODEBMAX_PREVIEW_ORIGIN', '').strip().rstrip('/')
+if CODEBMAX_PREVIEW_ORIGIN:
+    from urllib.parse import urlsplit as _urlsplit
+    _preview_host = _urlsplit(CODEBMAX_PREVIEW_ORIGIN).hostname
+    if _preview_host and _preview_host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(_preview_host)
+if DEBUG and 'preview.localhost' not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append('preview.localhost')
 
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
@@ -209,8 +250,21 @@ STATICFILES_DIRS = [
     BASE_DIR / 'static'
 ]
 
-# WhiteNoise: compress & cache-bust static files in production
-STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+# WhiteNoise compresses static files when collectstatic runs. Django 5.1 removed the old
+# STATICFILES_STORAGE setting, so it has to be set through STORAGES to take effect.
+# Hashed file names (the Manifest storage) aren't used, because CodeBmax's editor
+# libraries load their own files by fixed names.
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+}
+
+
+def WHITENOISE_IMMUTABLE_FILE_TEST(path, url):
+    # Library folders carry their version, such as monaco-editor-0.57.0, so their
+    # contents never change at the same address and browsers can keep them for a year.
+    import re
+    return bool(re.search(r"/codebmax/vendor/[a-z0-9-]+-\d+\.\d+[\w.]*/", url))
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -416,6 +470,10 @@ JAZZMIN_UI_TWEAKS = {
 # Allows browser frontend clients (e.g. your portfolio, user websites) to call
 # Hero AI API endpoints (/api/v1/ and /api/) without getting blocked by CORS.
 CORS_ALLOW_ALL_ORIGINS = True
+# Only the API is meant to be called from other sites. Pages such as /codebmax/ and
+# /infinsight/ never get cross-origin access. Credentials aren't allowed cross-origin.
+CORS_URLS_REGEX = r'^/api/.*$'
+CORS_ALLOW_CREDENTIALS = False
 CORS_ALLOW_HEADERS = [
     'authorization',
     'content-type',

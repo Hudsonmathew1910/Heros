@@ -7,6 +7,8 @@ MAX_COMMIT_CHARS = 8 * 1024 * 1024
 MAX_MESSAGE_LENGTH = 5000
 MAX_PATH_LENGTH = 1024
 ALLOWED_MODES = {"100644", "100755"}
+MAX_SEARCH_LENGTH = 200
+MAX_COMMENT_LENGTH = 20000
 
 _OWNER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 _REPO = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
@@ -120,3 +122,39 @@ def commit_changes(files, deletes):
         seen.add(path)
         entries.append({"path": path, "mode": "100644", "type": "blob", "sha": None})
     return entries
+
+
+def number(value):
+    """A pull request number."""
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValidationFailed("That number isn't valid.") from exc
+    if not 0 < parsed < 10**9:
+        raise ValidationFailed("That number isn't valid.")
+    return parsed
+
+
+def search_query(value):
+    """Quote the text, so it can't add qualifiers such as repo: to the search."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValidationFailed("Enter something to search for.")
+    if len(value) > MAX_SEARCH_LENGTH:
+        raise ValidationFailed("That search is too long.")
+    return '"' + value.replace("\\", " ").replace('"', " ").strip() + '"'
+
+
+def comment_body(value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValidationFailed("Enter a comment.")
+    if len(value) > MAX_COMMENT_LENGTH:
+        raise ValidationFailed("That comment is too long.")
+    return value.strip()
+
+
+def description(value):
+    if value is None:
+        return ""
+    if not isinstance(value, str) or len(value) > 350 or any(ord(c) < 32 for c in value):
+        raise ValidationFailed("That description isn't valid.")
+    return value

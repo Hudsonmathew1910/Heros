@@ -1,10 +1,11 @@
 // Loads the self-hosted Monaco build and applies the Heros themes.
 import { LIMITS } from './config.js';
+import { scriptUrl } from './trusted.js';
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = src;
+    script.src = scriptUrl(src);
     script.onload = resolve;
     script.onerror = () => reject(new Error('The Monaco loader could not be downloaded.'));
     document.head.append(script);

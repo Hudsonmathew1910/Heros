@@ -1,10 +1,12 @@
 """CodeBmax views. Phase 1 serves one page, and the editor itself runs in the browser."""
 
 import logging
+from urllib.parse import urlencode
 
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils.crypto import salted_hmac
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_safe
@@ -13,6 +15,9 @@ from django_ratelimit.decorators import ratelimit
 from backend.models import User
 from backend.usage_tracker import get_guest_ip
 
+from .github_validation import ValidationFailed
+from .github_validation import owner as valid_owner
+from .github_validation import repo as valid_repo
 from .security import codebmax_headers
 
 logger = logging.getLogger("hero_ai.views")
@@ -23,6 +28,8 @@ XTERM_VERSION = "6.0.0"
 XTERM_FIT_VERSION = "0.11.0"
 WEBCONTAINER_VERSION = "1.6.4"
 PYODIDE_VERSION = "314.0.7"
+PRETTIER_VERSION = "3.9.10"
+PDFJS_VERSION = "6.4.299"
 LOGIN_URL = "/?action=login"
 
 
@@ -84,16 +91,35 @@ def editor(request):
         request.session.flush()
         return redirect(LOGIN_URL)
 
+    from .sandbox import preview_origin  # sandbox.py imports this module's versions
+
+    request.codebmax_preview_origin = preview_origin(request)
     return render(
         request,
         "codebmax/editor.html",
         {
             "storage_scope": _storage_scope(user),
+            "preview_origin": request.codebmax_preview_origin,
             "monaco_loader": f"codebmax/vendor/monaco-editor-{MONACO_VERSION}/vs/loader.js",
             "xterm_module": f"codebmax/vendor/xterm-{XTERM_VERSION}/xterm.mjs",
             "xterm_css": f"codebmax/vendor/xterm-{XTERM_VERSION}/xterm.css",
             "xterm_fit_module": f"codebmax/vendor/xterm-addon-fit-{XTERM_FIT_VERSION}/addon-fit.mjs",
             "webcontainer_module": f"codebmax/vendor/webcontainer-api-{WEBCONTAINER_VERSION}/esm/index.js",
             "pyodide_module": f"codebmax/vendor/pyodide-{PYODIDE_VERSION}/pyodide.mjs",
+            "prettier_module": f"codebmax/vendor/prettier-{PRETTIER_VERSION}/standalone.mjs",
+            "pdfjs_module": f"codebmax/vendor/pdfjs-{PDFJS_VERSION}/pdf.min.mjs",
+            "pdfjs_worker": f"codebmax/vendor/pdfjs-{PDFJS_VERSION}/pdf.worker.min.mjs",
         },
     )
+
+
+@codebmax_headers
+@require_safe
+def open_repo_link(request, owner, repo):
+    """A shareable link such as /codebmax/gh/owner/repo/, which opens that repository."""
+    target = reverse("codebmax_editor")
+    try:
+        query = urlencode({"repo": f"{valid_owner(owner)}/{valid_repo(repo)}"})
+    except ValidationFailed:
+        return redirect(target)
+    return redirect(f"{target}?{query}")

@@ -8,7 +8,8 @@ import { preferences } from './storage.js';
 import { buildMountTree, collectTerminalFiles, isSecretPath } from './terminal-files.js';
 import { PythonSession } from './terminal-python.js';
 import { STATIC_SERVER_PATH, STATIC_SERVER_PORT, STATIC_SERVER_SOURCE } from './static-server.js';
-import { byId, toast } from './ui.js';
+import { settings } from './settings.js';
+import { byId, showDialog, toast } from './ui.js';
 
 const THEME = {
   background: '#121411',
@@ -21,6 +22,38 @@ const SAFE_RUN_PATH = /^[A-Za-z0-9._\-/ ]+$/;
 const SYNC_DELAY_MS = 400;
 const MAX_SYNC_BATCH = 200;
 const shellQuote = (path) => `'${path}'`;
+
+// Errors that look like bugs in the user's project but come from running in the browser.
+// Each gets a plain explanation once per shell, printed after the tool's own output.
+const KNOWN_PROBLEMS = [
+  {
+    id: 'next-app-router',
+    pattern: /Expected (workStore to be initialized|workUnitAsyncStorage to have a store)/,
+    text: "CodeBmax: Next.js's App Router (the app/ folder) can't run in the browser terminal. "
+      + 'Its engine loses AsyncLocalStorage values, which the App Router needs. Projects that use the '
+      + 'Pages Router (the pages/ folder) run. You can still edit this project here and commit it.',
+  },
+  {
+    id: 'turbopack',
+    pattern: /Turbopack is not supported on this platform/,
+    text: 'CodeBmax: use npm run dev -- --webpack. The -- matters: without it npm keeps --webpack and Next.js never sees it. '
+      + "Turbopack needs native code the browser terminal can't load.",
+  },
+  {
+    id: 'next-no-build',
+    pattern: /Could not find a production build in the '\.next' directory/,
+    text: 'CodeBmax: build first with npm run build -- --webpack, or use npm run dev for a development server.',
+  },
+];
+
+function explainKnownProblem(terminal, data, hinted) {
+  const text = typeof data === 'string' ? data : '';
+  for (const problem of KNOWN_PROBLEMS) {
+    if (hinted.has(problem.id) || !problem.pattern.test(text)) continue;
+    hinted.add(problem.id);
+    terminal.write(`\r\n\x1b[33m${problem.text}\x1b[0m\r\n`);
+  }
+}
 
 function withTimeout(promise, milliseconds, message) {
   let timer;
@@ -43,6 +76,7 @@ export class TerminalPanel {
     this.active = null;
     this.libraries = null;
     this.sessions = { node: null, python: null };
+    this.nextShellNumber = 1;
     this.setupResizer();
     window.addEventListener('resize', () => this.fit());
   }
@@ -91,6 +125,7 @@ export class TerminalPanel {
 
     const needsConsent = kind === 'node' && !this.sessions.node && preferences.get(SHELL_CONSENT, '') !== 'yes';
     byId('nodeConsent').hidden = !needsConsent;
+    this.renderShellTabs();
     if (needsConsent) {
       byId('nodeTerminal').hidden = true;
       this.setStatus('');
@@ -100,7 +135,7 @@ export class TerminalPanel {
     const session = this.sessions[kind];
     if (session) {
       this.fit();
-      session.terminal.focus();
+      this.paneOf(session).terminal.focus();
       this.setStatus(session.statusText ?? '');
       return Promise.resolve();
     }
@@ -131,22 +166,98 @@ export class TerminalPanel {
     return this.libraries;
   }
 
+  // A node session has several shells, and a Python session is a single pane.
+  paneOf(session) {
+    return session.kind === 'node' ? session.activeShell : session;
+  }
+
+  // Makes file:line references and web addresses in terminal output clickable.
+  addLinks(terminal) {
+    terminal.registerLinkProvider({
+      provideLinks: (lineNumber, callback) => {
+        this.findLinks(terminal, lineNumber).then(callback, () => callback([]));
+      },
+    });
+  }
+
+  // A server in this terminal runs inside the browser, so the localhost address it prints
+  // isn't on the user's computer. Those links open the preview for that port instead.
+  openAddress(address) {
+    let url;
+    try {
+      url = new URL(address);
+    } catch (error) {
+      return;
+    }
+    const local = ['localhost', '127.0.0.1', '0.0.0.0', '[::1]'].includes(url.hostname);
+    if (!local) {
+      window.open(url.href, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+    if (this.preview?.ports.has(port)) {
+      this.preview.show(port, `${url.pathname.replace(/^\//, '')}${url.search}${url.hash}`);
+    } else {
+      toast(`Nothing is running on port ${port} in this terminal yet. When a server starts, it opens in the Preview panel.`);
+    }
+  }
+
+  async findLinks(terminal, lineNumber) {
+    const text = terminal.buffer.active.getLine(lineNumber - 1)?.translateToString(true) ?? '';
+    const links = [];
+    const add = (start, length, activate) => {
+      links.push({
+        text: text.slice(start, start + length),
+        range: { start: { x: start + 1, y: lineNumber }, end: { x: start + length, y: lineNumber } },
+        activate,
+      });
+    };
+    for (const match of text.matchAll(/https?:\/\/[^\s'"<>)]+/g)) {
+      add(match.index, match[0].length, () => this.openAddress(match[0]));
+    }
+    const candidates = [
+      // Python tracebacks: File "app.py", line 12
+      ...[...text.matchAll(/File "([^"]+)", line (\d+)/g)],
+      // Node and most compilers: src/app.js:12:5
+      ...[...text.matchAll(/((?:\/?[\w@.-]+\/)*[\w@.-]+\.[A-Za-z0-9]+):(\d+)(?::\d+)?/g)],
+    ];
+    const workspace = this.app.getWorkspace();
+    for (const match of candidates) {
+      const path = this.projectPath(match[1]);
+      // Only real project files become links, so version numbers and the like don't.
+      if (path && !text.slice(0, match.index).endsWith('//') && await workspace.exists(path)) {
+        add(match.index, match[0].length, () => this.app.openFile(path, Number(match[2])));
+      }
+    }
+    return links;
+  }
+
+  // Turns a path printed by a program into a project path, or null.
+  projectPath(raw) {
+    const prefix = `/home/${folderNameFor(this.app.getWorkspace())}/`;
+    let path = raw.replace(/^file:\/\//, '');
+    if (path.startsWith(prefix)) path = path.slice(prefix.length);
+    path = path.replace(/^\.\//, '').replace(/^\/project\//, '');
+    return normalizePath(path) === path ? path : null;
+  }
+
   async createTerminal(hostId) {
     const [{ Terminal }, { FitAddon }] = await this.loadLibraries();
     const terminal = new Terminal({
       convertEol: false,
       cursorBlink: true,
       fontFamily: 'ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace',
-      fontSize: 13,
+      fontSize: settings.get('terminalFontSize'),
       scrollback: 5000,
       theme: THEME,
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);
-    const host = byId(hostId);
-    host.replaceChildren();
+    const host = typeof hostId === 'string' ? byId(hostId) : hostId;
+    if (typeof hostId === 'string') host.replaceChildren();
     terminal.open(host);
     fit.fit();
+    this.addLinks(terminal);
     return { terminal, fit };
   }
 
@@ -155,8 +266,9 @@ export class TerminalPanel {
     const session = this.sessions[this.active];
     if (!session) return;
     try {
-      session.fit.fit();
-      session.onResize?.(session.terminal.cols, session.terminal.rows);
+      const pane = this.paneOf(session);
+      pane.fit.fit();
+      pane.onResize?.(pane.terminal.cols, pane.terminal.rows);
     } catch (error) {
       // The panel can have no size for a moment while it's being toggled.
     }
@@ -177,7 +289,9 @@ export class TerminalPanel {
     const folder = folderNameFor(workspace);
     try {
       this.setStatus('Starting terminal...');
-      Object.assign(session, await this.createTerminal('nodeTerminal'));
+      byId('nodeTerminal').replaceChildren();
+      session.shells = [];
+      session.deleted = new Set();
       const url = new URL(this.urls.webcontainerUrl, window.location.href).href;
       const { WebContainer } = await import(url);
       session.container = await withTimeout(
@@ -191,6 +305,7 @@ export class TerminalPanel {
       });
       await session.container.mount(buildMountTree(collected.files));
       this.reportSkipped(collected);
+      this.app.ledger.add('StackBlitz terminal engine', `Copied ${collected.files.length} files from ${workspace.name}. ${collected.secrets} secret-looking files were kept out`);
 
       session.container.on('server-ready', (port, serverUrl) => this.serverReady(session, port, serverUrl));
       session.container.on('port', (port, type) => {
@@ -201,19 +316,20 @@ export class TerminalPanel {
         this.showError('The terminal hit an error. Use Restart to try again.');
       });
       this.watchFiles(session);
-      session.terminal.writeln('\x1b[90mA private copy of your project. node, npm and python work here.\x1b[0m');
-      session.terminal.writeln('\x1b[90mChanged files return to the editor. For git, use Commit & push.\x1b[0m');
-      session.terminal.writeln('');
-      await this.spawnShell(session);
+      const first = await this.addShell(session);
+      first.terminal.writeln('\x1b[90mA private copy of your project. node, npm and python work here.\x1b[0m');
+      first.terminal.writeln('\x1b[90mChanged files return to the editor. For git, use Commit & push.\x1b[0m');
+      first.terminal.writeln('');
       this.sessions.node = session;
       session.statusText = `~/${folder}`;
+      this.renderShellTabs();
       if (this.active === 'node') {
         this.setStatus(session.statusText);
-        session.terminal.focus();
+        first.terminal.focus();
       }
     } catch (error) {
       console.error('CodeBmax could not start the terminal', error);
-      session.terminal?.dispose();
+      session.shells?.forEach((shell) => shell.terminal.dispose());
       await session.container?.teardown?.();
       byId('nodeTerminal').hidden = true;
       this.showError(
@@ -226,16 +342,184 @@ export class TerminalPanel {
     }
   }
 
-  async spawnShell(session) {
-    const { terminal, container } = session;
-    const shell = await container.spawn('jsh', { terminal: { cols: terminal.cols, rows: terminal.rows } });
+  // ── Shell tabs ─────────────────────────────────────────────────────────────
+
+  async addShell(session, label = null) {
+    const host = document.createElement('div');
+    host.className = 'cb-term-pane';
+    byId('nodeTerminal').append(host);
+    session.shells.forEach((other) => {
+      other.host.hidden = true;
+    });
+    const pane = { host, id: this.nextShellNumber, label: label ?? `Shell ${this.nextShellNumber}` };
+    this.nextShellNumber += 1;
+    Object.assign(pane, await this.createTerminal(host));
+    session.shells.push(pane);
+    session.activeShell = pane;
+    await this.spawnShell(session, pane);
+    this.renderShellTabs();
+    return pane;
+  }
+
+  selectShell(session, pane) {
+    session.shells.forEach((other) => {
+      other.host.hidden = other !== pane;
+    });
+    session.activeShell = pane;
+    this.renderShellTabs();
+    this.fit();
+    pane.terminal.focus();
+  }
+
+  closeShell(session, pane) {
+    if (session.shells.length === 1) {
+      toast('This is the last shell. Use Restart for a new one, or close the panel.');
+      return;
+    }
+    pane.closing = true;
+    pane.inputListener?.dispose();
+    pane.process?.kill();
+    pane.terminal.dispose();
+    pane.host.remove();
+    const index = session.shells.indexOf(pane);
+    session.shells.splice(index, 1);
+    if (session.activeShell === pane) this.selectShell(session, session.shells[Math.max(index - 1, 0)]);
+    else this.renderShellTabs();
+  }
+
+  renderShellTabs() {
+    const host = byId('terminalTabs');
+    const session = this.sessions.node;
+    if (this.active !== 'node' || !session) {
+      host.replaceChildren();
+      return;
+    }
+    const tabs = session.shells.map((pane) => {
+      const tab = document.createElement('span');
+      tab.className = `cb-shell-tab${pane === session.activeShell ? ' is-active' : ''}`;
+      const select = document.createElement('button');
+      select.type = 'button';
+      select.textContent = pane.label;
+      select.addEventListener('click', () => this.selectShell(session, pane));
+      tab.append(select);
+      if (session.shells.length > 1) {
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'cb-shell-close';
+        close.textContent = '\u00d7';
+        close.setAttribute('aria-label', `Close ${pane.label}`);
+        close.addEventListener('click', () => this.closeShell(session, pane));
+        tab.append(close);
+      }
+      return tab;
+    });
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'cb-shell-add';
+    add.textContent = '+';
+    add.title = 'New shell';
+    add.setAttribute('aria-label', 'New shell');
+    add.id = 'terminalAddShell';
+    add.addEventListener('click', () => this.addShell(session).then((pane) => pane.terminal.focus()));
+    host.replaceChildren(...tabs, add);
+  }
+
+  // ── Project scripts ────────────────────────────────────────────────────────
+
+  async projectScripts() {
+    let text;
+    try {
+      text = await this.app.readFile('package.json');
+    } catch (error) {
+      return null;
+    }
+    if (text === null) return null;
+    try {
+      const scripts = JSON.parse(text).scripts ?? {};
+      return Object.keys(scripts).filter((name) => /^[\w:.-]+$/.test(name));
+    } catch (error) {
+      toast("package.json couldn't be read. Check it for errors.", 'warning');
+      return [];
+    }
+  }
+
+  // Next.js 16 builds with Turbopack by default, which needs native code the browser terminal
+  // can't load. Its Webpack mode works, so a plain `next dev` or `next build` gets --webpack.
+  async needsWebpack(name) {
+    try {
+      const pkg = JSON.parse(await this.app.readFile('package.json'));
+      const script = String(pkg.scripts?.[name] ?? '');
+      if (!/\bnext\s+(dev|build)\b/.test(script) || /--(webpack|turbo|turbopack)\b/.test(script)) return false;
+      const range = String(pkg.dependencies?.next ?? pkg.devDependencies?.next ?? '');
+      const major = Number(range.match(/\d+/)?.[0]);
+      return !Number.isFinite(major) || major >= 16;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // The App Router lives in app/ or src/app/. The Pages Router, which runs, uses pages/.
+  async usesAppRouter() {
+    const files = await this.app.getWorkspace().listAllFiles().catch(() => []);
+    return files.some((path) => /^(src\/)?app\/(.*\/)?(page|layout)\.(jsx?|tsx?|mdx)$/.test(path));
+  }
+
+  // Each script gets its own shell, so a dev server doesn't block other commands.
+  async runScript(name) {
+    if (!/^[\w:.-]+$/.test(name)) return;
+    if (!(await this.app.saveAll())) return;
+    await this.show('node');
+    const session = this.sessions.node;
+    if (!session) {
+      if (!byId('nodeConsent').hidden) toast('Start the terminal, then run the script again.');
+      return;
+    }
+    let installed = true;
+    try {
+      await session.container.fs.readdir('node_modules');
+    } catch (error) {
+      installed = false;
+    }
+    const webpack = await this.needsWebpack(name);
+    const extra = webpack ? ' -- --webpack' : '';
+    if (webpack && (await this.usesAppRouter())) {
+      toast("This Next.js project uses the App Router (the app/ folder), which can't run in the browser terminal. "
+        + 'It will stop with "Expected workStore to be initialized". To run it, use Open in Codespaces in the GitHub tab, or your computer.', 'warning', 12000);
+    }
+    const command = `${installed ? '' : 'npm install && '}npm run ${name}${extra}\n`;
+    const label = `npm ${name}`;
+    const existing = session.shells.find((pane) => pane.label === label);
+    if (existing) {
+      this.selectShell(session, existing);
+      await existing.send('\x03');
+      window.setTimeout(() => existing.send(command), 400);
+      return;
+    }
+    const pane = await this.addShell(session, label);
+    pane.terminal.focus();
+    await pane.send(command);
+  }
+
+  // ── A shell's process ──────────────────────────────────────────────────────
+
+  async spawnShell(session, pane) {
+    const { terminal } = pane;
+    const { container } = session;
+    const env = await this.app.getProjectEnv();
+    const shell = await container.spawn('jsh', { env, terminal: { cols: terminal.cols, rows: terminal.rows } });
     const writer = shell.input.getWriter();
-    shell.output.pipeTo(new WritableStream({ write: (data) => terminal.write(data) })).catch(() => {});
+    const hinted = new Set();
+    shell.output.pipeTo(new WritableStream({
+      write: (data) => {
+        terminal.write(data);
+        explainKnownProblem(terminal, data, hinted);
+      },
+    })).catch(() => {});
     // One write at a time, with bursts sent together, because separate messages
     // for each key can scramble fast typing and pasted text.
     let pendingInput = '';
     let sending = false;
-    session.send = async (data) => {
+    pane.send = async (data) => {
       pendingInput += data;
       if (sending) return;
       sending = true;
@@ -251,15 +535,17 @@ export class TerminalPanel {
         sending = false;
       }
     };
-    session.inputListener?.dispose();
-    session.inputListener = terminal.onData((data) => {
-      session.send(data);
+    pane.inputListener?.dispose();
+    pane.inputListener = terminal.onData((data) => {
+      pane.send(data);
     });
-    session.onResize = (cols, rows) => shell.resize({ cols, rows });
-    session.shell = shell;
+    pane.onResize = (cols, rows) => shell.resize({ cols, rows });
+    pane.process = shell;
     // Restarting aborts the process, which rejects this promise, and that's expected.
     shell.exit.then(() => {
-      if (this.sessions.node === session) terminal.writeln('\r\nThe shell exited. Use Restart for a new one.');
+      if (this.sessions.node === session && !pane.closing) {
+        terminal.writeln('\r\nThis shell exited. Open a new one with +.');
+      }
     }, () => {});
   }
 
@@ -302,6 +588,7 @@ export class TerminalPanel {
     } finally {
       session.syncing = false;
     }
+    this.renderDeleted();
     if (applied > 0) await this.app.afterTerminalSync();
   }
 
@@ -317,8 +604,11 @@ export class TerminalPanel {
     let bytes;
     try {
       bytes = await session.container.fs.readFile(path);
+      session.deleted.delete(path);
     } catch (error) {
-      return false; // The file has already gone.
+      // Deleted in the terminal. The project keeps it until the user reviews the deletion.
+      if (await workspace.exists(path)) session.deleted.add(path);
+      return false;
     }
     if (bytes.length > LIMITS.maxTerminalFileBytes) return false;
     try {
@@ -336,6 +626,31 @@ export class TerminalPanel {
       toast(`${path} changed in the terminal but couldn't be saved to your project.`, 'warning');
       return false;
     }
+  }
+
+  renderDeleted() {
+    const button = byId('terminalDeleted');
+    const count = this.sessions.node?.deleted.size ?? 0;
+    button.hidden = count === 0;
+    button.textContent = `${count} deleted here: review`;
+  }
+
+  async reviewDeleted() {
+    const session = this.sessions.node;
+    if (!session || session.deleted.size === 0) return;
+    const paths = [...session.deleted];
+    const choice = await showDialog({
+      title: 'Files deleted in the terminal',
+      message: `${paths.slice(0, 20).join(', ')}${paths.length > 20 ? `, and ${paths.length - 20} more` : ''}. These are still in your project. Rewind keeps a copy if you delete them.`,
+      buttons: [
+        { label: 'Keep them', value: 'keep' },
+        { label: 'Delete from my project', value: 'delete', kind: 'danger' },
+      ],
+    });
+    if (choice === null) return;
+    session.deleted.clear();
+    this.renderDeleted();
+    if (choice === 'delete') await this.app.applyTerminalDeletions(paths);
   }
 
   serverReady(session, port, url) {
@@ -394,8 +709,14 @@ export class TerminalPanel {
     window.clearTimeout(session.syncTimer);
     window.clearTimeout(session.previewTimer);
     session.watcher?.close();
-    session.inputListener?.dispose();
-    session.terminal.dispose();
+    session.shells.forEach((pane) => {
+      pane.closing = true;
+      pane.inputListener?.dispose();
+      pane.terminal.dispose();
+    });
+    byId('nodeTerminal').replaceChildren();
+    this.renderShellTabs();
+    this.renderDeleted();
     try {
       await session.container.teardown();
     } catch (error) {
@@ -414,9 +735,19 @@ export class TerminalPanel {
       Object.assign(session, await this.createTerminal('pythonTerminal'));
       session.python = new PythonSession({
         terminal: session.terminal,
-        workerUrl: this.urls.pythonWorkerUrl,
-        pyodideUrl: this.urls.pyodideUrl,
+        previewOrigin: this.urls.previewOrigin,
       });
+      session.python.onPackageInstall = (names) => {
+        this.app.ledger.add('Python package sites', `Downloaded ${names.join(', ')}. No project files were sent`);
+      };
+      session.python.getEnv = () => this.app.getProjectEnv();
+      session.python.onServer = ({ state, port, origin }) => {
+        if (state === 'started') this.preview?.serverReady(port, origin, { python: true });
+        else this.preview?.serverClosed(port);
+      };
+      session.python.onFilesChanged = (files) => {
+        this.applyPythonFiles(files).catch((error) => console.error('CodeBmax could not bring back Python files', error));
+      };
       await session.python.start();
       this.setStatus('Copying files...');
       const collected = await collectTerminalFiles(this.app.getWorkspace());
@@ -433,10 +764,39 @@ export class TerminalPanel {
       session.python?.stop();
       session.terminal?.dispose();
       byId('pythonTerminal').hidden = true;
-      this.showError('Python could not start. Check your connection and use Restart to try again.');
+      this.showError(this.urls.previewOrigin
+        ? 'Python could not start. Check your connection and use Restart to try again.'
+        : "Python isn't available on this server yet: it needs its sandbox address (CODEBMAX_PREVIEW_ORIGIN).");
     } finally {
       this.startingPython = false;
     }
+  }
+
+  // Files Python made or changed, such as Django migrations, come back to the project.
+  // They come from the sandbox, so each one is checked as carefully as a terminal file.
+  async applyPythonFiles(files) {
+    const workspace = this.app.getWorkspace();
+    let applied = 0;
+    for (const file of files.slice(0, MAX_SYNC_BATCH)) {
+      const path = typeof file?.path === 'string' ? normalizePath(file.path) : '';
+      const bytes = file?.bytes instanceof Uint8Array ? file.bytes : null;
+      if (!path || path !== file.path || !bytes || isSecretPath(path)) continue;
+      if (bytes.length > LIMITS.maxTerminalFileBytes) continue;
+      if (path.split('/').some((part) => SKIPPED_DIRECTORIES.has(part))) continue;
+      try {
+        const current = await workspace.read(path);
+        if (current.bytes.length === bytes.length && current.bytes.every((value, index) => value === bytes[index])) continue;
+      } catch (error) {
+        // It's new to the project.
+      }
+      try {
+        if (await this.app.applyTerminalChange(path, bytes)) applied += 1;
+      } catch (error) {
+        console.error('CodeBmax could not save a file from Python', error);
+        toast(`${path} changed in Python but couldn't be saved to your project.`, 'warning');
+      }
+    }
+    if (applied > 0) await this.app.afterTerminalSync();
   }
 
   stopPython() {
@@ -481,7 +841,12 @@ export class TerminalPanel {
     if (!(await this.app.saveActiveFile())) return;
 
     const shellAllowed = this.sessions.node || preferences.get(SHELL_CONSENT, '') === 'yes';
-    if (isPython && this.active === 'python') {
+    // Python in the sandbox has pip and runs Django, Flask and FastAPI apps. A web app always
+    // goes there; a plain script runs in the shell when that's the terminal being used.
+    const webApp = isPython && (/(^|\/)manage\.py$/.test(file.path) || /\b(Flask|FastAPI)\s*\(|uvicorn\.run\s*\(/.test(file.text ?? ''));
+    const useSandbox = this.urls.previewOrigin && (webApp || !this.sessions.node || this.active !== 'node');
+    if (isPython && (this.active === 'python' || useSandbox)) {
+      await this.show('python');
       await this.runInPython(file);
       return;
     }
@@ -493,7 +858,7 @@ export class TerminalPanel {
     await this.show('node');
     const session = this.sessions.node;
     if (session) {
-      await session.send(`${isPython ? 'python' : 'node'} ${shellQuote(file.path)}\n`);
+      await session.activeShell.send(`${isPython ? 'python' : 'node'} ${shellQuote(file.path)}\n`);
     } else if (isPython && !byId('terminalError').hidden) {
       await this.show('python');
       await this.runInPython(file);
@@ -503,7 +868,7 @@ export class TerminalPanel {
   async runInPython(file) {
     const session = this.sessions.python;
     if (!session) return;
-    const ran = await session.python.runFile(file.path, file.text);
+    const ran = await session.python.runFile(file.path);
     if (!ran) toast('Python is busy. Press Ctrl+C in the terminal to stop it.', 'warning');
   }
 

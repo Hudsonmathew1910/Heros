@@ -21,6 +21,11 @@ export const LIMITS = Object.freeze({
   terminalBootTimeoutMs: 60000,
   staticServerTimeoutMs: 20000,
   sessionSaveDelayMs: 500,
+  autoSaveDelayMs: 1200,
+  maxHistoryBytes: 2 * MB,
+  maxHistoryPerFile: 50,
+  maxHistoryTotalBytes: 150 * MB,
+  historyMaxAgeMs: 30 * 24 * 60 * 60 * 1000,
 });
 
 // Skipped by search and quick open. Still shown in the file tree.

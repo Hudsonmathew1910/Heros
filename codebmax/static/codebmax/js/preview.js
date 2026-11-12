@@ -5,10 +5,19 @@ import { preferences } from './storage.js';
 import { byId, createElement, toast } from './ui.js';
 
 const PREVIEW_HOST = /^[a-z0-9-]+(--[a-z0-9-]+)*\.[a-z0-9-]+\.webcontainer-api\.io$/i;
+// Python web apps are shown from CodeBmax's own sandbox origin (see sandbox.py).
+const sandboxOrigin = (() => {
+  try {
+    return new URL(document.getElementById('cbApp')?.dataset.previewOrigin ?? '').origin;
+  } catch (error) {
+    return '';
+  }
+})();
 
 export function isPreviewUrl(value) {
   try {
     const url = new URL(value);
+    if (sandboxOrigin && url.origin === sandboxOrigin && url.origin !== window.location.origin) return true;
     return url.protocol === 'https:' && PREVIEW_HOST.test(url.hostname);
   } catch (error) {
     return false;
@@ -22,8 +31,18 @@ export class PreviewPanel {
     this.frameHost = byId('previewFrameHost');
     this.frame = null;
     this.ports = new Map(); // port > base URL
+    // Python previews depend on a service worker that only works inside this page,
+    // so they can't open in a tab of their own.
+    this.pythonPorts = new Set();
     this.current = null;
     this.setupResizer();
+    byId('previewDevice').addEventListener('change', (event) => {
+      this.frameHost.dataset.device = event.target.value;
+      preferences.set('previewDevice', event.target.value);
+    });
+    const device = preferences.get('previewDevice', 'desktop');
+    byId('previewDevice').value = device;
+    this.frameHost.dataset.device = device;
     byId('previewPort').addEventListener('change', (event) => {
       const port = Number(event.target.value);
       this.show(port, '');
@@ -35,12 +54,14 @@ export class PreviewPanel {
   }
 
   // A server started listening on a port.
-  serverReady(port, url) {
+  serverReady(port, url, { python = false } = {}) {
     if (!isPreviewUrl(url)) {
       console.error('CodeBmax refused an unexpected preview address');
       toast("The running server's address wasn't recognized, so it can't be previewed.", 'warning');
       return;
     }
+    if (python) this.pythonPorts.add(port);
+    else this.pythonPorts.delete(port);
     this.ports.set(port, url);
     this.renderPorts();
     this.show(port, '');
@@ -49,6 +70,7 @@ export class PreviewPanel {
   // A server stopped listening.
   serverClosed(port) {
     this.ports.delete(port);
+    this.pythonPorts.delete(port);
     this.renderPorts();
     if (this.current?.port !== port) return;
     const next = [...this.ports.keys()].pop();
@@ -59,6 +81,7 @@ export class PreviewPanel {
   // Everything stopped because the terminal restarted or the workspace changed.
   reset() {
     this.ports.clear();
+    this.pythonPorts.clear();
     this.current = null;
     this.removeFrame();
     this.renderPorts();
@@ -73,7 +96,7 @@ export class PreviewPanel {
     this.setOpen(true);
     byId('previewPort').value = String(port);
     byId('previewExternal').href = url;
-    byId('previewExternal').hidden = false;
+    byId('previewExternal').hidden = this.pythonPorts.has(port);
     byId('previewStopped').hidden = true;
     this.load(url);
   }

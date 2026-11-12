@@ -83,12 +83,26 @@ class EditorPageTests(TestCase):
         directives = dict(part.split(" ", 1) for part in csp.split("; "))
         self.assertEqual(directives["default-src"], "'none'")
         self.assertEqual(directives["script-src"], "'self' 'wasm-unsafe-eval'")
-        self.assertEqual(directives["connect-src"], "'self'")
+        self.assertEqual(
+            directives["connect-src"],
+            "'self' https://cdn.jsdelivr.net https://pypi.org https://files.pythonhosted.org",
+        )
         self.assertEqual(directives["frame-ancestors"], "'none'")
         # StackBlitz's engine and project previews are the only other sites, and only as frames.
         self.assertEqual(directives["frame-src"], "https://stackblitz.com https://*.webcontainer-api.io")
-        self.assertEqual(csp.count("http"), 2)
+        self.assertEqual(csp.count("http"), 5)
         self.assertNotIn(" 'unsafe-eval'", csp)
+
+    def test_csp_requires_trusted_types(self):
+        self.assertIn("require-trusted-types-for 'script'", SECURITY_HEADERS["Content-Security-Policy"])
+
+    def test_versioned_libraries_are_cached_for_a_year(self):
+        from django.conf import settings as django_settings
+        immutable = django_settings.WHITENOISE_IMMUTABLE_FILE_TEST
+        self.assertTrue(immutable("", "/static/codebmax/vendor/monaco-editor-0.57.0/vs/loader.js"))
+        self.assertTrue(immutable("", "/static/codebmax/vendor/pyodide-314.0.7/pyodide.mjs"))
+        self.assertFalse(immutable("", "/static/codebmax/js/app.js"))
+        self.assertFalse(immutable("", "/static/heros/css/tokens.css"))
 
     def test_page_loads_nothing_from_other_sites(self):
         self.sign_in()
@@ -136,6 +150,14 @@ class EditorPageTests(TestCase):
         self.assertTemplateUsed(response, "codebmax/error.html")
         self.assertNotContains(response, "secret host detail", status_code=503)
 
+    def test_repo_link_redirects_to_the_editor(self):
+        response = self.client.get("/codebmax/gh/ada/site/")
+        self.assertRedirects(response, f"{self.url}?repo=ada%2Fsite", fetch_redirect_response=False)
+
+    def test_bad_repo_link_goes_to_the_plain_editor(self):
+        response = self.client.get("/codebmax/gh/bad%40owner/site/")
+        self.assertRedirects(response, self.url, fetch_redirect_response=False)
+
     def test_home_page_links_to_codebmax(self):
         self.assertContains(self.client.get(reverse("home")), f'href="{self.url}"')
 
@@ -159,6 +181,22 @@ class ShippedAssetTests(TestCase):
             if script.name != "github-api.js":
                 self.assertIsNone(banned.search(script.read_text(encoding="utf-8")), script.name)
 
+    def test_vendored_files_match_their_recorded_fingerprints(self):
+        # Catches a library file being changed, added or removed without updating the
+        # manifest. Run manage.py codebmax_vendor_manifest after a deliberate update.
+        import hashlib
+        import json
+
+        manifest = json.loads((APP_DIR / "vendor-manifest.json").read_text(encoding="utf-8"))
+        vendor = STATIC_DIR / "vendor"
+        on_disk = {
+            path.relative_to(vendor).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in vendor.rglob("*") if path.is_file()
+        }
+        self.assertEqual(sorted(on_disk), sorted(manifest["files"]))
+        changed = [name for name, digest in on_disk.items() if manifest["files"][name] != digest]
+        self.assertEqual(changed, [])
+
     def test_all_vendored_libraries_are_present(self):
         vendor = STATIC_DIR / "vendor"
         expected = [
@@ -169,6 +207,10 @@ class ShippedAssetTests(TestCase):
             f"pyodide-{views.PYODIDE_VERSION}/pyodide.mjs",
             f"pyodide-{views.PYODIDE_VERSION}/pyodide.asm.wasm",
             f"pyodide-{views.PYODIDE_VERSION}/python_stdlib.zip",
+            f"prettier-{views.PRETTIER_VERSION}/standalone.mjs",
+            f"prettier-{views.PRETTIER_VERSION}/plugins/babel.mjs",
+            f"pdfjs-{views.PDFJS_VERSION}/pdf.min.mjs",
+            f"pdfjs-{views.PDFJS_VERSION}/pdf.worker.min.mjs",
         ]
         for name in expected:
             self.assertTrue((vendor / name).is_file(), name)

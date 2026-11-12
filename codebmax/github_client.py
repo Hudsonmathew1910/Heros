@@ -96,9 +96,9 @@ def _send(method, url, **kwargs):
         raise GitHubError("Couldn't reach GitHub. Please try again.", 502, "unreachable") from exc
 
 
-def _headers(token):
+def _headers(token, accept="application/vnd.github+json"):
     return {
-        "Accept": "application/vnd.github+json",
+        "Accept": accept,
         "Authorization": f"Bearer {token}",
         "X-GitHub-Api-Version": API_VERSION,
         "User-Agent": "Heros-CodeBmax",
@@ -112,12 +112,12 @@ def _parse_json(response):
         raise GitHubError("GitHub sent an unreadable response. Please try again.", 502, "upstream") from exc
 
 
-def api(token, method, path, *, params=None, json=None):
+def api(token, method, path, *, params=None, json=None, accept="application/vnd.github+json"):
     """Call the GitHub API and return its decoded JSON."""
     url = f"{API_BASE}{path}"
     if params:
         url = f"{url}?{urlencode(params)}"
-    response = _send(method, url, headers=_headers(token), json=json)
+    response = _send(method, url, headers=_headers(token, accept), json=json)
     _raise_for_response(response)
     return None if response.status_code == 204 or not response.content else _parse_json(response)
 
@@ -143,29 +143,36 @@ def get_blob(token, owner, repo, sha):
         response.close()
 
 
+def is_app():
+    """True when CodeBmax uses a GitHub App rather than an OAuth app."""
+    return bool(settings.GITHUB_APP_SLUG)
+
+
+def install_url():
+    """Where a user picks which repositories the GitHub App may use."""
+    return f"https://github.com/apps/{quote(settings.GITHUB_APP_SLUG, safe='')}/installations/new"
+
+
 def authorize_url(state, redirect_uri):
-    query = urlencode({
+    params = {
         "client_id": settings.GITHUB_CLIENT_ID,
         "redirect_uri": redirect_uri,
-        "scope": OAUTH_SCOPES,
         "state": state,
         "allow_signup": "false",
-    })
-    return f"{OAUTH_AUTHORIZE_URL}?{query}"
+    }
+    # A GitHub App's access comes from its permissions and installations, not scopes.
+    if not is_app():
+        params["scope"] = OAUTH_SCOPES
+    return f"{OAUTH_AUTHORIZE_URL}?{urlencode(params)}"
 
 
-def exchange_code(code, redirect_uri):
-    """Swap a sign-in code for a token. Returns (token, scopes)."""
+def _token_request(fields, failure_status):
+    """Posts to GitHub's token endpoint. Returns the token details as a dict."""
     response = _send(
         "POST",
         OAUTH_TOKEN_URL,
         headers={"Accept": "application/json", "User-Agent": "Heros-CodeBmax"},
-        json={
-            "client_id": settings.GITHUB_CLIENT_ID,
-            "client_secret": settings.GITHUB_CLIENT_SECRET,
-            "code": code,
-            "redirect_uri": redirect_uri,
-        },
+        json={"client_id": settings.GITHUB_CLIENT_ID, "client_secret": settings.GITHUB_CLIENT_SECRET, **fields},
     )
     if response.status_code != 200:
         raise GitHubError("GitHub sign-in failed. Please try again.", 502, "oauth_failed")
@@ -173,8 +180,35 @@ def exchange_code(code, redirect_uri):
     data = _parse_json(response)
     token = data.get("access_token") if isinstance(data, dict) else None
     if not token:
-        raise GitHubError("GitHub sign-in failed. Please try again.", 400, "oauth_failed")
-    return token, str(data.get("scope", ""))[:255]
+        raise GitHubError("GitHub sign-in failed. Please try again.", failure_status, "oauth_failed")
+    return {
+        "access_token": token,
+        "scopes": str(data.get("scope", ""))[:255],
+        "refresh_token": data.get("refresh_token") or "",
+        "expires_in": _seconds(data.get("expires_in")),
+        "refresh_expires_in": _seconds(data.get("refresh_token_expires_in")),
+    }
+
+
+def _seconds(value):
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def exchange_code(code, redirect_uri):
+    """Swaps a sign-in code for tokens."""
+    return _token_request({"code": code, "redirect_uri": redirect_uri}, 400)
+
+
+def refresh_access_token(refresh_token):
+    """Renews an expiring GitHub App token. GitHub then invalidates the old pair."""
+    try:
+        return _token_request({"grant_type": "refresh_token", "refresh_token": refresh_token}, 401)
+    except GitHubError as exc:
+        # The refresh token was revoked or has expired, so the user has to connect again.
+        raise GitHubAuthError() from exc
 
 
 def revoke_grant(token):

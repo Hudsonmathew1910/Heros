@@ -22,7 +22,11 @@
       data-xterm-fit-url="{% static xterm_fit_module %}"
       data-webcontainer-url="{% static webcontainer_module %}"
       data-pyodide-url="{% static pyodide_module %}"
-      data-python-worker-url="{% static 'codebmax/js/python-worker.js' %}">
+      data-python-worker-url="{% static 'codebmax/js/python-worker.js' %}"
+      data-preview-origin="{{ preview_origin }}"
+      data-prettier-url="{% static prettier_module %}"
+      data-pdfjs-url="{% static pdfjs_module %}"
+      data-pdfjs-worker-url="{% static pdfjs_worker %}">
 
   <header class="cb-topbar">
     <a class="cb-brand" href="{% url 'home' %}" title="Back to Heros">
@@ -35,17 +39,21 @@
       <div class="cb-menu" id="fileMenu" role="menu" hidden>
         <button type="button" role="menuitem" data-action="new-file">New file <kbd>Alt+N</kbd></button>
         <button type="button" role="menuitem" data-action="new-folder">New folder</button>
+        <button type="button" role="menuitem" data-action="open-recent">Recent projects</button>
         <hr />
         <button type="button" role="menuitem" data-action="open-folder">Open folder</button>
         <button type="button" role="menuitem" data-action="open-files">Open files</button>
         <button type="button" role="menuitem" data-action="upload-folder">Upload folder</button>
         <button type="button" role="menuitem" data-action="upload-files">Upload files</button>
+        <button type="button" role="menuitem" data-action="close-workspace">Close folder or repository</button>
         <hr />
         <button type="button" role="menuitem" data-action="save">Save <kbd>Ctrl+S</kbd></button>
         <button type="button" role="menuitem" data-action="save-all">Save all <kbd>Ctrl+Alt+S</kbd></button>
         <hr />
         <button type="button" role="menuitem" data-action="download">Download file</button>
         <button type="button" role="menuitem" data-action="export-zip">Export as ZIP</button>
+        <hr />
+        <button type="button" role="menuitem" data-action="settings">Settings</button>
       </div>
     </div>
 
@@ -62,11 +70,19 @@
   </header>
 
   <div class="cb-workbench" id="workbench">
-    <aside class="cb-sidebar" id="sidebar" aria-label="Files">
-      <div class="cb-side-tabs" role="tablist" aria-label="Sidebar views">
-        <button type="button" role="tab" id="explorerTab" aria-selected="true" aria-controls="explorerView" data-action="show-explorer">Explorer</button>
-        <button type="button" role="tab" id="searchTab" aria-selected="false" aria-controls="searchView" data-action="show-search">Search</button>
-        <button type="button" role="tab" id="githubTab" aria-selected="false" aria-controls="githubView" data-action="show-github">GitHub</button>
+    <nav class="cb-activity" role="tablist" aria-label="Sidebar views" aria-orientation="vertical">
+      <button type="button" role="tab" id="explorerTab" aria-selected="true" aria-controls="explorerView" aria-label="Explorer (Ctrl+B to hide)" title="Explorer (Ctrl+B to hide)" data-action="show-explorer"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8 3h7l4 4v10a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M15 3v4h4"/><path d="M4 7v13a1 1 0 0 0 1 1h10"/></svg></button>
+      <button type="button" role="tab" id="searchTab" aria-selected="false" aria-controls="searchView" aria-label="Search (Ctrl+Shift+F)" title="Search (Ctrl+Shift+F)" data-action="show-search"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5"/></svg></button>
+      <button type="button" role="tab" id="githubTab" aria-selected="false" aria-controls="githubView" aria-label="Source control and GitHub" title="Source control and GitHub" data-action="show-github"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="6.5" cy="5.5" r="2"/><circle cx="6.5" cy="18.5" r="2"/><circle cx="17.5" cy="8.5" r="2"/><path d="M6.5 7.5v9"/><path d="M17.5 10.5c0 4-11 3-11 6"/></svg><span class="cb-badge" id="githubBadge" hidden></span></button>
+      <button type="button" role="tab" id="problemsTab" aria-selected="false" aria-controls="problemsView" aria-label="Problems" title="Problems" data-action="show-problems"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 4l9 16H3z"/><path d="M12 10v4"/><path d="M12 17.2v.1"/></svg><span class="cb-badge" id="problemsBadge" hidden></span></button>
+      <button type="button" role="tab" id="rewindTab" aria-selected="false" aria-controls="rewindView" aria-label="Rewind: every saved version" title="Rewind: every saved version" data-action="show-rewind"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg></button>
+      <span class="cb-activity-spacer"></span>
+      <button type="button" class="cb-activity-settings" data-action="settings" aria-label="Settings" title="Settings"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6h9"/><path d="M17 6h3"/><circle cx="15" cy="6" r="2"/><path d="M4 12h3"/><path d="M11 12h9"/><circle cx="9" cy="12" r="2"/><path d="M4 18h11"/><path d="M19 18h1"/><circle cx="17" cy="18" r="2"/></svg></button>
+    </nav>
+    <aside class="cb-sidebar" id="sidebar" aria-label="Sidebar">
+      <div class="cb-side-head">
+        <h2 class="cb-side-title" id="sideTitle">Explorer</h2>
+        <button type="button" class="cb-side-close" id="closeWorkspaceBtn" data-action="close-workspace" title="Close this folder or repository, to open another" aria-label="Close this folder or repository" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg><span>Close</span></button>
       </div>
 
       <section class="cb-side-view" id="explorerView" role="tabpanel" aria-labelledby="explorerTab">
@@ -76,13 +92,19 @@
       <section class="cb-side-view" id="searchView" role="tabpanel" aria-labelledby="searchTab" hidden>
         <div class="cb-search-box">
           <input type="search" id="searchInput" placeholder="Search all files" aria-label="Search all files" maxlength="500" autocomplete="off" spellcheck="false" />
-          <label class="cb-check"><input type="checkbox" id="searchCase" /> Match case</label>
+          <input type="text" id="replaceInput" placeholder="Replace with" aria-label="Replace with" maxlength="500" autocomplete="off" spellcheck="false" />
+          <div class="cb-search-options">
+            <label class="cb-check"><input type="checkbox" id="searchCase" /> Match case</label>
+            <button type="button" class="cb-btn cb-btn-outline cb-btn-small" id="replaceAllBtn" data-action="replace-all" disabled>Replace all</button>
+          </div>
         </div>
         <p class="cb-search-status" id="searchStatus" role="status"></p>
         <div class="cb-search-results" id="searchResults"></div>
       </section>
 
       <section class="cb-side-view cb-github" id="githubView" role="tabpanel" aria-labelledby="githubTab" hidden></section>
+      <section class="cb-side-view cb-side-list" id="problemsView" role="tabpanel" aria-labelledby="problemsTab" hidden></section>
+      <section class="cb-side-view cb-github" id="rewindView" role="tabpanel" aria-labelledby="rewindTab" hidden></section>
     </aside>
     <div class="cb-resizer" id="sidebarResizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar"></div>
 
@@ -91,13 +113,41 @@
         <div class="cb-tabs" id="tabs" role="tablist" aria-label="Open files"></div>
         <div class="cb-editor-actions" role="toolbar" aria-label="File actions">
           <button type="button" class="cb-btn cb-btn-quiet cb-btn-small" data-action="run-file" title="Save and run the open Python, JavaScript or HTML file">Run</button>
+          <button type="button" class="cb-btn cb-btn-quiet cb-btn-small" id="runProjectBtn" data-action="run-project" title="Run a script from package.json, or preview index.html">Project</button>
+          <button type="button" class="cb-btn cb-btn-quiet cb-btn-small" id="filePreviewBtn" data-action="file-preview" hidden>Preview</button>
+          <button type="button" class="cb-btn cb-btn-quiet cb-btn-small" data-action="format" title="Format with Prettier (Shift+Alt+F)">Format</button>
+          <button type="button" class="cb-btn cb-btn-quiet cb-btn-small" id="splitBtn" data-action="split" aria-pressed="false" title="Show two files side by side">Split</button>
           <button type="button" class="cb-btn cb-btn-quiet cb-btn-small" data-action="save" title="Save (Ctrl+S)">Save</button>
           <button type="button" class="cb-btn cb-btn-small" data-action="commit-push" title="Commit your saved changes and push them to GitHub">Commit &amp; push</button>
         </div>
       </div>
       <div class="cb-work-row">
-      <div class="cb-editor-area">
+      <div class="cb-editor-area" id="editorArea">
         <div class="cb-editor" id="editor" hidden></div>
+        <div class="cb-editor cb-editor-second" id="editor2" hidden></div>
+
+        <section class="cb-overlay" id="fileViewer" aria-label="File viewer" hidden>
+          <header class="cb-overlay-head">
+            <span class="cb-overlay-title" id="fileViewerTitle"></span>
+            <button type="button" class="cb-btn cb-btn-quiet cb-btn-small" id="fileViewerEdit" data-action="viewer-edit" hidden>Edit source</button>
+            <button type="button" class="cb-btn cb-btn-quiet cb-btn-small" id="fileViewerDownload" data-action="viewer-download" hidden>Download</button>
+            <button type="button" class="cb-icon-btn" data-action="viewer-close" aria-label="Close the viewer">&times;</button>
+          </header>
+          <div class="cb-viewer-body" id="fileViewerBody"></div>
+        </section>
+
+        <section class="cb-overlay" id="diffView" aria-label="Compare versions" hidden>
+          <header class="cb-overlay-head">
+            <span class="cb-overlay-title" id="diffTitle"></span>
+            <div class="cb-diff-actions" id="diffActions"></div>
+            <button type="button" class="cb-icon-btn" id="diffClose" aria-label="Close the comparison">&times;</button>
+          </header>
+          <div class="cb-diff-labels">
+            <span id="diffLeftLabel"></span>
+            <span id="diffRightLabel"></span>
+          </div>
+          <div class="cb-diff-body" id="diffBody"></div>
+        </section>
 
         <div class="cb-loading" id="editorLoading" aria-label="Loading the editor" role="status">
           <span class="cb-skeleton"></span>
@@ -121,6 +171,18 @@
             <button type="button" class="cb-btn cb-btn-outline" data-action="open-files">Open files</button>
             <button type="button" class="cb-btn cb-btn-outline" data-action="new-file">New file</button>
             <button type="button" class="cb-btn cb-btn-outline" id="reopenFolderBtn" data-action="reopen-folder" hidden></button>
+            <button type="button" class="cb-btn cb-btn-outline" data-action="show-github">Open from GitHub</button>
+          </div>
+          <h2 class="cb-welcome-heading">Start a project</h2>
+          <div class="cb-template-list">
+            <button type="button" class="cb-template" data-action="template-react"><strong>React with Vite</strong><span>A web app with live updates in the preview</span></button>
+            <button type="button" class="cb-template" data-action="template-express"><strong>Express API</strong><span>A Node server you can open in the preview</span></button>
+            <button type="button" class="cb-template" data-action="template-site"><strong>HTML website</strong><span>HTML, CSS and JavaScript, ready for Run</span></button>
+            <button type="button" class="cb-template" data-action="template-python"><strong>Python script</strong><span>Runs in your browser with no setup</span></button>
+          </div>
+          <div id="recentSection" hidden>
+            <h2 class="cb-welcome-heading">Recent projects</h2>
+            <div class="cb-recent-list" id="recentProjects"></div>
           </div>
           <p class="cb-welcome-note" id="browserNote" hidden>This browser can't save directly to a folder. Open or upload your files, then use Download or Export as ZIP to get your changes. For direct saving, use Chrome or Edge on a computer.</p>
         </div>
@@ -131,6 +193,11 @@
         <header class="cb-preview-head">
           <span class="cb-term-title">Preview</span>
           <select id="previewPort" aria-label="Running server" hidden></select>
+          <select id="previewDevice" aria-label="Device size">
+            <option value="desktop">Full width</option>
+            <option value="tablet">Tablet</option>
+            <option value="phone">Phone</option>
+          </select>
           <div class="cb-term-actions">
             <button type="button" class="cb-btn cb-btn-quiet cb-btn-small" data-action="preview-reload">Reload</button>
             <a class="cb-btn cb-btn-quiet cb-btn-small" id="previewExternal" target="_blank" rel="noopener noreferrer" hidden>New tab</a>
@@ -147,7 +214,9 @@
       <section class="cb-terminal" id="terminalPanel" aria-label="Terminal" hidden>
         <header class="cb-term-head">
           <span class="cb-term-title">Terminal</span>
+          <div class="cb-shell-tabs" id="terminalTabs"></div>
           <span class="cb-term-status" id="terminalStatus" role="status"></span>
+          <button type="button" class="cb-btn cb-btn-quiet cb-btn-small" id="terminalDeleted" data-action="terminal-review-deleted" hidden></button>
           <div class="cb-term-actions">
             <button type="button" class="cb-btn cb-btn-quiet" id="terminalSwitch" data-action="terminal-switch" title="Switch between the full terminal and the private Python-only terminal">Python only</button>
             <button type="button" class="cb-btn cb-btn-quiet" data-action="terminal-restart">Restart</button>
@@ -161,10 +230,10 @@
           <div class="cb-term-notice" id="nodeConsent" hidden>
             <h3>Start the terminal?</h3>
             <p>It works on a private copy of your project and runs node, npm and python in your browser. Its engine loads from stackblitz.com. Your files are copied into it, except secret-looking files such as .env, and commands such as npm install connect to the internet.</p>
-            <p>Files that commands create or change come back to your project. Deleted files don't. It can't read your Heros account or API keys, but use it only with code you trust.</p>
+            <p>Files that commands create or change come back to your project, and deleted files wait for your review. It can't read your Heros account or API keys, but use it only with code you trust.</p>
             <div class="cb-term-notice-actions">
               <button type="button" class="cb-btn" data-action="terminal-accept-node">Start terminal</button>
-              <button type="button" class="cb-btn cb-btn-outline" data-action="terminal-python">Python only, nothing leaves this browser</button>
+              <button type="button" class="cb-btn cb-btn-outline" data-action="terminal-python">Python only, your files stay in this browser</button>
             </div>
           </div>
 
@@ -196,6 +265,8 @@
     <span id="statusWorkspace"></span>
     <span id="statusSave" role="status"></span>
     <span class="cb-status-spacer"></span>
+    <button type="button" class="cb-status-btn" id="statusPrivacy" data-action="privacy-ledger" title="See when code left this browser, and where it went"></button>
+    <button type="button" class="cb-status-btn" id="statusProblems" data-action="show-problems" title="Show problems"></button>
     <span id="statusPosition"></span>
     <span id="statusLanguage"></span>
     <span id="statusEol"></span>
@@ -218,6 +289,20 @@
   <dialog class="cb-dialog cb-quick-open" id="quickOpen" aria-label="Go to file">
     <input type="text" id="quickOpenInput" placeholder="Type a file name" aria-label="Type a file name" autocomplete="off" spellcheck="false" maxlength="255" />
     <div class="cb-quick-results" id="quickOpenResults" role="listbox" aria-label="Matching files"></div>
+  </dialog>
+
+  <dialog class="cb-dialog cb-settings" id="settingsDialog" aria-labelledby="settingsTitle">
+    <h2 id="settingsTitle">Settings</h2>
+    <div class="cb-settings-fields" id="settingsFields"></div>
+    <label class="cb-setting-block">
+      <span id="settingsEnvLabel"></span>
+      <textarea id="settingsEnv" rows="4" spellcheck="false" placeholder="NAME=value"></textarea>
+    </label>
+    <p class="cb-dialog-note">Used by new shells in the terminal. They're stored unencrypted in this browser and visible to the terminal's engine, so avoid production secrets.</p>
+    <p class="cb-dialog-error" id="settingsEnvError" role="alert" hidden></p>
+    <div class="cb-dialog-actions">
+      <button type="button" class="cb-btn" id="settingsClose">Done</button>
+    </div>
   </dialog>
 
   <div class="cb-context-menu" id="contextMenu" role="menu" hidden></div>

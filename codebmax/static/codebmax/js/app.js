@@ -1,12 +1,24 @@
 // CodeBmax editor. Coordinates the workspace, tabs, saving, search and shortcuts.
+// Must load first: it sets up the Trusted Types policies before any library runs.
+import './trusted.js';
 import { setupAgentPanel } from './agent.js';
-import { LIMITS, SKIPPED_DIRECTORIES } from './config.js';
+import { LIMITS } from './config.js';
+import { CodeIntel } from './code-intel.js';
+import { DiffView } from './diff-view.js';
 import { Explorer } from './explorer.js';
+import { canFormat, formatText } from './formatter.js';
 import { GitHubApiError } from './github-api.js';
 import { GitHubPanel } from './github-panel.js';
+import { createOpening } from './opening.js';
+import { createProjects } from './projects.js';
+import { createQuickOpen } from './quick-open.js';
+import { createSearch } from './search.js';
 import { loadMonaco, monacoThemeFor } from './monaco-loader.js';
 import { PreviewPanel } from './preview.js';
-import { baseName, joinPath, normalizePath, parentPath, validateName } from './paths.js';
+import { baseName, joinPath, parentPath, validateName } from './paths.js';
+import { scanText } from './secret-scan.js';
+import { openSettings, parseEnv, settings } from './settings.js';
+import { PrivacyLedger, ProblemsPanel, RewindPanel } from './side-panels.js';
 import { EditorStorage, preferences } from './storage.js';
 import { TerminalPanel } from './terminal.js';
 import { decodeFile, encodeFile, UnsupportedFileError } from './text.js';
@@ -14,8 +26,11 @@ import {
   byId, confirmDialog, createElement, describeError, downloadBlob, isCancelled, promptDialog, showDialog, toast,
 } from './ui.js';
 import {
-  FolderWorkspace, MemoryWorkspace, supportsFilePicker, supportsFolderAccess, WorkspaceError,
+  FolderWorkspace, MemoryWorkspace, supportsFolderAccess, WorkspaceError,
 } from './workspace.js';
+import {
+  FileViewer, isImagePath, isMarkdownPath, isPdfPath, isSvgPath,
+} from './viewers.js';
 import { createZip } from './zip.js';
 
 const SCRATCH_ID = 'scratch';
@@ -23,7 +38,12 @@ const appRoot = byId('cbApp');
 const storage = new EditorStorage(appRoot.dataset.storageScope);
 
 let monaco = null;
+// The editor with focus. The second one exists only while the view is split.
 let editor = null;
+let primaryEditor = null;
+let secondaryEditor = null;
+let blameDecorations = null;
+let codeIntel = null;
 let workspace = new MemoryWorkspace();
 let tabs = [];
 let activeTab = null;
@@ -31,10 +51,21 @@ let agentPanel = null;
 let terminal = null;
 let githubPanel = null;
 let previewPanel = null;
+let problemsPanel = null;
+let rewindPanel = null;
+const ledger = new PrivacyLedger(storage);
+const diffView = new DiffView(() => monaco);
+const viewer = new FileViewer({ onEditSource: (path) => guard(() => openFile(path)) });
 const opening = new Map();
 let externalCheckRunning = false;
 
-const isScratch = () => workspace.id === SCRATCH_ID;
+// Scratch and template projects keep their files in browser storage.
+const isBrowserProject = (target) => target.id === SCRATCH_ID || String(target.id).startsWith('project:');
+const isScratch = () => isBrowserProject(workspace);
+const forEachEditor = (action) => [primaryEditor, secondaryEditor].filter(Boolean).forEach(action);
+const detachModel = (model) => forEachEditor((item) => {
+  if (item.getModel() === model) item.setModel(null);
+});
 const isDirty = (tab) => tab.model.getAlternativeVersionId() !== tab.savedVersion;
 const reachesDisk = (path) => workspace.savesToDisk || Boolean(workspace.writesToDisk?.(path));
 const tabFor = (path) => tabs.find((tab) => tab.path === path);
@@ -105,6 +136,7 @@ function renderStatus() {
   const locations = { folder: 'Saves to disk', github: 'Saves on commit' };
   byId('statusWorkspace').textContent = locations[workspace.kind] ?? 'Stored in this browser';
   byId('workspaceName').textContent = workspace.name;
+  renderCloseButton();
 
   const position = editor?.getPosition();
   const hasFile = Boolean(activeTab && position);
@@ -112,6 +144,22 @@ function renderStatus() {
   byId('statusLanguage').textContent = hasFile ? activeTab.model.getLanguageId() : '';
   byId('statusEol').textContent = hasFile ? (activeTab.model.getEOL() === '\r\n' ? 'CRLF' : 'LF') : '';
   byId('statusEncoding').textContent = hasFile ? (activeTab.bom ? 'UTF-8 with BOM' : 'UTF-8') : '';
+  const previewable = Boolean(activeTab && (isMarkdownPath(activeTab.path) || isSvgPath(activeTab.path)));
+  byId('filePreviewBtn').hidden = !previewable;
+}
+
+// Kept out of renderStatus, which runs on every cursor move.
+function renderChangeBadge() {
+  const changed = workspace.kind === 'github' ? workspace.listChanges().length : 0;
+  setBadge('githubBadge', changed, `${changed} uncommitted ${changed === 1 ? 'change' : 'changes'}`);
+}
+
+function setBadge(id, count, label) {
+  const badge = byId(id);
+  badge.hidden = count === 0;
+  badge.textContent = count === 0 ? '' : (count > 99 ? '99+' : String(count));
+  const button = badge.parentElement;
+  button.setAttribute('aria-label', count ? `${button.title}, ${label}` : button.title);
 }
 
 const setSaveStatus = (message) => {
@@ -121,10 +169,12 @@ const setSaveStatus = (message) => {
 function renderPanels() {
   const hasTabs = tabs.length > 0;
   byId('editor').hidden = !hasTabs;
+  byId('editor2').hidden = !hasTabs || !secondaryEditor;
   byId('welcome').hidden = hasTabs;
   byId('tabBar').hidden = !hasTabs;
   renderTabs();
   renderStatus();
+  renderChangeBadge();
   scheduleSessionSave();
 }
 
@@ -134,6 +184,9 @@ function activateTab(tab, position = null) {
   if (!editor) return;
   if (activeTab && activeTab !== tab) activeTab.viewState = editor.saveViewState();
   activeTab = tab;
+  viewer.close();
+  diffView.close();
+  clearBlame();
   renderPanels();
   if (!tab) {
     editor.setModel(null);
@@ -151,6 +204,7 @@ function activateTab(tab, position = null) {
   // On a phone the file list covers the editor, so get it out of the way.
   if (isPhoneWidth()) byId('workbench').classList.add('sidebar-hidden');
   renderStatus();
+  if (rewindPanel?.isVisible) guard(() => rewindPanel.render());
 }
 
 function replaceContent(tab, text) {
@@ -193,7 +247,7 @@ async function persistDraft(tab) {
 }
 
 function createTab(path, fileData, decoded) {
-  const uri = monaco.Uri.from({ scheme: 'codebmax', path: `/${path}` });
+  const uri = monaco.Uri.from({ scheme: 'file', path: `/${path}` });
   monaco.editor.getModel(uri)?.dispose();
   const model = monaco.editor.createModel(decoded.text, undefined, uri);
   // Monaco would use the OS default here, which spreads CRLF into repos from Windows.
@@ -212,7 +266,15 @@ function createTab(path, fileData, decoded) {
   model.onDidChangeContent(() => {
     renderTabs();
     scheduleDraft(tab);
+    scheduleSecretScan(tab);
+    if (settings.get('autoSave')) {
+      window.clearTimeout(tab.autoSaveTimer);
+      tab.autoSaveTimer = window.setTimeout(() => {
+        if (tabs.includes(tab) && isDirty(tab)) guard(() => saveTab(tab));
+      }, LIMITS.autoSaveDelayMs);
+    }
   });
+  scheduleSecretScan(tab);
   return tab;
 }
 
@@ -273,18 +335,39 @@ async function openFile(path, position = null, restoring = false) {
   return tab;
 }
 
+// ── Secret Guard ─────────────────────────────────────────────────────────────
+
+function scheduleSecretScan(tab) {
+  window.clearTimeout(tab.secretTimer);
+  tab.secretTimer = window.setTimeout(() => {
+    if (!tabs.includes(tab)) return;
+    monaco.editor.setModelMarkers(tab.model, 'secret-guard', scanText(tab.model.getValue()).map((finding) => ({
+      severity: monaco.MarkerSeverity.Warning,
+      source: 'Secret Guard',
+      message: `${finding.rule}. Don't commit this. Use an environment variable instead.`,
+      startLineNumber: finding.line,
+      startColumn: finding.column,
+      endLineNumber: finding.line,
+      endColumn: finding.column + finding.length,
+    })));
+  }, 400);
+}
+
 function disposeTab(tab) {
   window.clearTimeout(tab.draftTimer);
+  window.clearTimeout(tab.secretTimer);
+  window.clearTimeout(tab.autoSaveTimer);
   const index = tabs.indexOf(tab);
   if (index === -1) return;
   tabs.splice(index, 1);
   if (activeTab === tab) {
     activeTab = null;
-    editor.setModel(null);
+    detachModel(tab.model);
     const next = tabs[Math.min(index, tabs.length - 1)] ?? null;
     tab.model.dispose();
     activateTab(next);
   } else {
+    detachModel(tab.model);
     tab.model.dispose();
     renderPanels();
   }
@@ -341,6 +424,7 @@ async function saveTab(tab) {
       return false;
     }
     if (!(await confirmOverwrite(tab))) return false;
+    if (settings.get('formatOnSave') && canFormat(tab.path)) await formatTab(tab, false);
 
     // Editing during the write must leave the file marked as unsaved.
     const version = tab.model.getAlternativeVersionId();
@@ -352,6 +436,7 @@ async function saveTab(tab) {
     tab.lastModified = result.lastModified;
     window.clearTimeout(tab.draftTimer);
     await persistDraft(tab);
+    await captureVersion(tab.path, tab.model.getValue(), 'Saved');
 
     if (reachesDisk(tab.path)) {
       setSaveStatus(`Saved ${baseName(tab.path)}`);
@@ -365,6 +450,7 @@ async function saveTab(tab) {
       setSaveStatus('Saved in this tab. Export or download to keep it');
     }
     renderTabs();
+    renderChangeBadge();
     scheduleSessionSave();
     return true;
   } catch (error) {
@@ -373,6 +459,34 @@ async function saveTab(tab) {
     return false;
   } finally {
     tab.saving = false;
+  }
+}
+
+async function captureVersion(path, text, label) {
+  await storage.addHistory(workspace.id, path, text, label);
+  if (rewindPanel?.isVisible) await rewindPanel.render();
+}
+
+// Formats through an edit, so Undo brings the old text back.
+async function formatTab(tab, reportErrors = true) {
+  try {
+    const text = tab.model.getValue();
+    const formatted = await formatText(tab.path, text, tab.model.getOptions().tabSize);
+    if (formatted !== text && tabs.includes(tab)) replaceContent(tab, formatted);
+    return true;
+  } catch (error) {
+    if (reportErrors) toast(`${baseName(tab.path)} couldn't be formatted. Check it for syntax errors.`, 'warning');
+    return false;
+  }
+}
+
+async function formatActive() {
+  if (!activeTab) {
+    toast('Open a file first.');
+  } else if (!canFormat(activeTab.path)) {
+    toast("Prettier doesn't handle this type of file.");
+  } else {
+    await formatTab(activeTab);
   }
 }
 
@@ -462,6 +576,9 @@ function workLostOnLeaving() {
 
 let sessionTimer = null;
 let restoringSession = false;
+// Uncommitted GitHub changes can hold whole files, so they're written only when they change.
+const savedChangeFingerprints = new Map();
+const changesKey = (id) => `${id}\u0000changes`;
 
 function scheduleSessionSave() {
   if (restoringSession) return;
@@ -471,26 +588,140 @@ function scheduleSessionSave() {
 
 async function saveSession() {
   if (restoringSession) return;
-  const remembered = workspace.id === SCRATCH_ID || workspace.kind === 'folder' || workspace.kind === 'github';
+  const remembered = isScratch() || workspace.kind === 'folder' || workspace.kind === 'github';
   if (!remembered) return;
   const position = editor?.getPosition();
-  const saved = await storage.saveWorkspaceState(workspace.id, {
+  await storage.saveWorkspaceState(workspace.id, {
     tabs: tabs.map((tab) => tab.path),
     active: activeTab?.path ?? null,
     position: position ? { lineNumber: position.lineNumber, column: position.column } : null,
     expanded: [...explorer.expanded],
-    snapshot: workspace.snapshot?.() ?? null,
   });
-  if (!saved && storage.available && workspace.hasUnexportedChanges) {
-    toast("Your changes couldn't be saved to browser storage. Commit them soon.", 'warning', 8000);
+  const fingerprint = workspace.changeFingerprint?.();
+  if (fingerprint !== undefined && fingerprint !== savedChangeFingerprints.get(workspace.id)) {
+    const saved = await storage.saveWorkspaceState(changesKey(workspace.id), workspace.snapshot());
+    if (saved) savedChangeFingerprints.set(workspace.id, fingerprint);
+    else if (storage.available && workspace.hasUnexportedChanges) {
+      toast("Your changes couldn't be saved to browser storage. Commit them soon.", 'warning', 8000);
+    }
   }
-  await storage.saveSession(workspace.kind === 'github'
-    ? { kind: 'github', github: workspace.descriptor() }
-    : { kind: workspace.kind === 'folder' ? 'folder' : 'scratch' });
+  const session = sessionDescriptor();
+  await storage.saveSession(session);
+  await projects.remember(session);
+}
+
+function sessionDescriptor() {
+  if (workspace.kind === 'github') return { kind: 'github', github: workspace.descriptor() };
+  if (workspace.kind === 'folder') return { kind: 'folder' };
+  return { kind: 'browser', id: workspace.id, name: workspace.name };
+}
+
+// ── Split view ───────────────────────────────────────────────────────────────
+
+function focusEditor(target) {
+  editor = target;
+  const tab = tabs.find((item) => item.model === target.getModel());
+  if (tab && tab !== activeTab) {
+    activeTab = tab;
+    renderTabs();
+    renderStatus();
+    explorer.select(tab.path);
+  }
+}
+
+function toggleSplit() {
+  if (secondaryEditor) {
+    const model = secondaryEditor.getModel();
+    secondaryEditor.dispose();
+    secondaryEditor = null;
+    editor = primaryEditor;
+    byId('editorArea').classList.remove('is-split');
+    byId('editor2').hidden = true;
+    if (!primaryEditor.getModel() && model) primaryEditor.setModel(model);
+    focusEditor(primaryEditor);
+    byId('splitBtn').setAttribute('aria-pressed', 'false');
+    return;
+  }
+  byId('editorArea').classList.add('is-split');
+  byId('editor2').hidden = tabs.length === 0;
+  secondaryEditor = makeEditor(byId('editor2'));
+  secondaryEditor.setModel(activeTab?.model ?? null);
+  secondaryEditor.focus();
+  editor = secondaryEditor;
+  byId('splitBtn').setAttribute('aria-pressed', 'true');
+}
+
+// ── Compare, restore and blame ───────────────────────────────────────────────
+
+async function compare({ title, path, original, modified, leftLabel, rightLabel, editable = false, actions = [] }) {
+  const current = modified ?? (await fileText(path)) ?? '';
+  viewer.close();
+  await diffView.open({ title, path, original, modified: current, leftLabel, rightLabel, editable, actions });
+}
+
+// Puts text into the editor as an unsaved, undoable change.
+async function restoreText(path, text) {
+  const tab = await openFile(path);
+  if (!tab) return;
+  await captureVersion(path, tab.model.getValue(), 'Before restoring');
+  replaceContent(tab, text);
+  setSaveStatus('Restored. Save to keep it, or undo');
+}
+
+async function restoreAndSave(path, text) {
+  const tab = await openFile(path);
+  if (!tab) return;
+  replaceContent(tab, text);
+  await saveTab(tab);
+}
+
+async function restoreDeleted(version) {
+  const text = await storage.getVersionText(version.id);
+  if (text === null) {
+    toast('This version is no longer stored.', 'warning');
+    return;
+  }
+  const item = { path: version.path, text };
+  const bytes = encodeFile(item.text, false);
+  if (workspace.kind === 'folder' && !(await workspace.ensurePermission())) return;
+  const { lastModified } = await workspace.write(item.path, bytes);
+  if (isScratch()) await storage.saveDraft(workspace.id, item.path, item.text, lastModified);
+  await terminal?.fileSaved(item.path, bytes);
+  await explorer.refresh();
+  await openFile(item.path);
+  await rewindPanel.render();
+  toast(`Restored ${baseName(item.path)}.`);
+}
+
+function clearBlame() {
+  if (!blameDecorations) return false;
+  blameDecorations.clear();
+  blameDecorations = null;
+  return true;
+}
+
+function showBlame(ranges) {
+  const model = editor.getModel();
+  if (!model) return;
+  clearBlame();
+  const decorations = ranges
+    .filter((range) => range.start <= model.getLineCount())
+    .map((range) => ({
+      range: new monaco.Range(range.start, 1, range.start, model.getLineMaxColumn(range.start)),
+      options: {
+        showIfCollapsed: true,
+        after: {
+          content: `    ${range.author}, ${new Date(range.date).toLocaleDateString()}: ${range.message}`,
+          inlineClassName: 'cb-blame',
+        },
+      },
+    }));
+  blameDecorations = editor.createDecorationsCollection(decorations);
+  toast('Click Blame again to hide it.');
 }
 
 async function hydrateScratch(target) {
-  const drafts = await storage.draftsFor(SCRATCH_ID);
+  const drafts = await storage.draftsFor(target.id);
   drafts.forEach((draft) => target.addFile(draft.path, { bytes: encodeFile(draft.text, false) }));
   return drafts;
 }
@@ -512,9 +743,14 @@ async function enterWorkspace(next) {
   restoringSession = true;
   let conflicts = [];
   try {
-    const drafts = next.id === SCRATCH_ID ? await hydrateScratch(next) : [];
+    const drafts = isBrowserProject(next) ? await hydrateScratch(next) : [];
     const state = await storage.getWorkspaceState(next.id);
-    conflicts = next.restoreSnapshot?.(state?.snapshot) ?? [];
+    if (next.restoreSnapshot) {
+      // Older saves kept the changes inside the main state record.
+      const changes = (await storage.getWorkspaceState(changesKey(next.id))) ?? state?.snapshot;
+      conflicts = next.restoreSnapshot(changes);
+      savedChangeFingerprints.set(next.id, next.changeFingerprint());
+    }
     await explorer.setWorkspace(next);
     if (state?.expanded?.length) {
       state.expanded.forEach((path) => explorer.expanded.add(path));
@@ -526,6 +762,8 @@ async function enterWorkspace(next) {
     restoringSession = false;
   }
   scheduleSessionSave();
+  codeIntel?.load(next).catch((error) => console.error('CodeBmax could not index the project', error));
+  if (rewindPanel?.isVisible) await rewindPanel.render();
   if (conflicts.length > 0) {
     await showDialog({
       title: 'These files also changed on GitHub',
@@ -539,10 +777,16 @@ async function switchWorkspace(next) {
   if (!(await resolveUnsavedWork())) return false;
   window.clearTimeout(sessionTimer);
   await saveSession();
+  viewer.close();
+  diffView.close();
+  clearBlame();
   // Detach first, because Monaco logs errors if a model goes away while it's in use.
-  editor?.setModel(null);
+  forEachEditor((item) => item.setModel(null));
+  if (secondaryEditor) editor = primaryEditor;
   [...tabs].forEach((tab) => {
     window.clearTimeout(tab.draftTimer);
+    window.clearTimeout(tab.secretTimer);
+    window.clearTimeout(tab.autoSaveTimer);
     tab.model.dispose();
   });
   tabs = [];
@@ -550,8 +794,33 @@ async function switchWorkspace(next) {
   workspace = next;
   setSaveStatus('');
   await enterWorkspace(next);
+  // Saved straight away, so reopening the page right after this still finds the project.
+  window.clearTimeout(sessionTimer);
+  await saveSession();
   await terminal?.workspaceChanged();
   return true;
+}
+
+const isEmptyWorkspace = () => workspace.id === SCRATCH_ID;
+
+// The Explorer's Close button shows only while a folder, repository or project is open.
+function renderCloseButton() {
+  byId('closeWorkspaceBtn').hidden = isEmptyWorkspace() || byId('explorerView').hidden;
+}
+
+// Closes the open folder, repository or project and goes back to the Welcome screen,
+// where another one can be opened. Nothing is deleted: it stays in Recent projects.
+async function closeWorkspace() {
+  if (isEmptyWorkspace()) {
+    toast('No folder or repository is open.');
+    return;
+  }
+  const name = workspace.name;
+  if (!(await switchWorkspace(new MemoryWorkspace()))) return;
+  // The empty project may have tabs of its own from before, so the Welcome screen needs them closed.
+  for (const tab of [...tabs]) await closeTab(tab);
+  renderPanels();
+  toast(`Closed ${name}. Open another folder, or pick a repository in the GitHub tab.`);
 }
 
 // Returns to the last folder or repository when the page opens.
@@ -565,7 +834,31 @@ async function restoreLastSession() {
       if (await switchWorkspace(new FolderWorkspace(handle))) return;
     }
   }
+  if (session?.kind === 'browser' && session.id !== SCRATCH_ID) {
+    if (await switchWorkspace(new MemoryWorkspace(session.name, session.id))) return;
+  }
   await enterWorkspace(workspace);
+}
+
+// A link such as /codebmax/?repo=owner/name opens that repository, or ?template=react.
+async function openFromAddress() {
+  const url = new URL(window.location.href);
+  const repo = url.searchParams.get('repo');
+  const branch = url.searchParams.get('branch');
+  const template = url.searchParams.get('template');
+  if (!repo && !template) return false;
+  url.searchParams.delete('repo');
+  url.searchParams.delete('branch');
+  url.searchParams.delete('template');
+  window.history.replaceState({}, document.title, url.pathname + url.search);
+  if (template && projects.isTemplate(template)) {
+    await enterWorkspace(workspace);
+    await projects.createFromTemplate(template);
+    return true;
+  }
+  const [owner, name, extra] = (repo ?? '').split('/');
+  if (!owner || !name || extra !== undefined) return false;
+  return githubPanel.openFromLink(owner, name, branch);
 }
 
 // ── Terminal changes coming back ─────────────────────────────────────────────
@@ -587,7 +880,13 @@ async function applyTerminalChange(path, bytes) {
   if (workspace.kind === 'folder' && (await workspace.root.queryPermission({ mode: 'readwrite' })) !== 'granted') {
     return false;
   }
+  if (decoded) {
+    // A command can overwrite anything, so keep what was there first.
+    const before = await fileText(path).catch(() => null);
+    if (before !== null) await captureVersion(path, before, 'Before a terminal command');
+  }
   const result = await workspace.write(path, bytes);
+  if (decoded) await captureVersion(path, decoded.text, 'From the terminal');
   if (isScratch()) await storage.saveDraft(workspace.id, path, decoded.text, result.lastModified);
   else if (!reachesDisk(path) && workspace.kind !== 'github') workspace.hasUnexportedChanges = true;
   if (tab && decoded) {
@@ -601,13 +900,123 @@ async function applyTerminalChange(path, bytes) {
 
 async function afterTerminalSync() {
   renderTabs(); // Tabs updated by the terminal are no longer unsaved.
+  renderChangeBadge();
   await explorer.refresh();
   if (githubPanelVisible()) githubPanel.render();
   scheduleSessionSave();
 }
 
+async function applyTerminalDeletions(paths) {
+  if (workspace.kind === 'folder' && !(await workspace.ensurePermission())) return;
+  for (const path of paths) {
+    await captureBeforeDelete(path);
+    await workspace.remove(path, 'file');
+    await storage.deleteDraft(workspace.id, path);
+    const tab = tabFor(path);
+    if (tab) disposeTab(tab);
+  }
+  await explorer.refresh();
+  if (githubPanelVisible()) githubPanel.render();
+  scheduleSessionSave();
+  toast(`Deleted ${countFiles(paths.length)}. Rewind can bring them back.`);
+}
+
+async function captureBeforeDelete(path) {
+  const text = await fileText(path).catch(() => null);
+  if (text !== null) await captureVersion(path, text, 'Before deleting');
+}
+
 async function runFile() {
   await terminal?.runActiveFile();
+}
+
+async function runProject(event) {
+  const scripts = await terminal.projectScripts();
+  if (scripts === null) {
+    const files = await workspace.listAllFiles();
+    const page = files.find((path) => /(^|\/)index\.html?$/i.test(path));
+    if (page) {
+      await openFile(page);
+      await terminal.runActiveFile();
+    } else {
+      toast('This project has no package.json or index.html. Open a file and use Run.');
+    }
+    return;
+  }
+  if (scripts.length === 0) {
+    toast('package.json has no scripts to run.');
+    return;
+  }
+  // The development server is what people usually want, so it comes first. A production
+  // start script (next start, vite preview) fails until the project has been built.
+  const order = ['dev', 'start', 'serve', 'build'];
+  const rank = (name) => (order.includes(name) ? order.indexOf(name) : order.length);
+  const sorted = [...scripts].sort((a, b) => rank(a) - rank(b));
+  const hasBuild = scripts.includes('build');
+  const label = (name) => {
+    if (name === 'dev') return 'npm run dev (development server)';
+    if (hasBuild && (name === 'start' || name === 'preview')) return `npm run ${name} (run build first)`;
+    return `npm run ${name}`;
+  };
+  const box = byId('runProjectBtn').getBoundingClientRect();
+  explorer.showMenu(
+    sorted.map((name) => [label(name), () => guard(() => terminal.runScript(name))]),
+    event?.clientX ?? box.left,
+    event?.clientY ?? box.bottom,
+  );
+}
+
+function showFilePreview() {
+  if (!activeTab) return;
+  if (isMarkdownPath(activeTab.path)) viewer.showMarkdown(activeTab.path, activeTab.model.getValue());
+  else if (isSvgPath(activeTab.path)) viewer.showImage(activeTab.path, encodeFile(activeTab.model.getValue(), false));
+}
+
+// Opens a file in the right viewer. Images and PDFs don't go in editor tabs.
+async function openAny(path) {
+  if (isImagePath(path) || isPdfPath(path)) {
+    const { bytes } = await workspace.read(path);
+    diffView.close();
+    if (isPdfPath(path)) await viewer.showPdf(path, bytes);
+    else viewer.showImage(path, bytes);
+    return;
+  }
+  await openFile(path);
+}
+
+async function showSettings() {
+  await openSettings({
+    onChange: applySettings,
+    getEnv: () => storage.getEnv(workspace.id),
+    saveEnv: (text) => storage.saveEnv(workspace.id, text),
+    workspaceName: workspace.name,
+  });
+}
+
+function applySettings() {
+  forEachEditor((item) => item.updateOptions(settings.editorOptions()));
+}
+
+// Passed to terminal shells. Stored in this browser, and visible to the terminal's engine.
+async function getProjectEnv() {
+  return parseEnv(await storage.getEnv(workspace.id)).env;
+}
+
+// Moves to a branch that was just created, keeping uncommitted work.
+async function moveToBranch(branch) {
+  if (!(await saveAll())) return;
+  const previousId = workspace.id;
+  await workspace.reloadBranch(branch);
+  await forgetBranchState(previousId);
+  await saveSession();
+  renderStatus();
+}
+
+// Stops a branch's old state from bringing back work that has moved on.
+async function forgetBranchState(id) {
+  savedChangeFingerprints.delete(id);
+  await storage.saveWorkspaceState(changesKey(id), null);
+  await storage.saveWorkspaceState(id, {});
 }
 
 // Throws away every edit that hasn't been committed to GitHub.
@@ -643,130 +1052,6 @@ async function syncTabs() {
   }
   await explorer.refresh();
   renderPanels();
-}
-
-async function openFolder() {
-  if (!supportsFolderAccess) {
-    byId('uploadFolderInput').click();
-    return;
-  }
-  const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
-  if (await switchWorkspace(new FolderWorkspace(handle))) {
-    await storage.saveLastFolder(handle);
-    await renderReopenButton();
-  }
-}
-
-async function reopenFolder() {
-  const handle = await storage.getLastFolder();
-  if (!handle) return;
-  const candidate = new FolderWorkspace(handle);
-  if (!(await candidate.ensurePermission())) {
-    toast('The browser needs your permission to open this folder.', 'error');
-    return;
-  }
-  await switchWorkspace(candidate);
-}
-
-async function renderReopenButton() {
-  const button = byId('reopenFolderBtn');
-  const handle = supportsFolderAccess ? await storage.getLastFolder() : null;
-  button.hidden = !handle;
-  if (handle) button.textContent = `Reopen ${handle.name}`;
-}
-
-function uniquePath(target, path) {
-  if (!target.files.has(path)) return path;
-  const name = baseName(path);
-  const dot = name.lastIndexOf('.');
-  const stem = dot > 0 ? name.slice(0, dot) : name;
-  const extension = dot > 0 ? name.slice(dot) : '';
-  for (let copy = 2; ; copy += 1) {
-    const candidate = joinPath(parentPath(path), `${stem} (${copy})${extension}`);
-    if (!target.files.has(candidate)) return candidate;
-  }
-}
-
-// Individually opened files need a memory workspace to live in.
-async function memoryWorkspaceForFiles() {
-  if (workspace.kind === 'memory') return workspace;
-  const next = new MemoryWorkspace('Opened files', 'opened-files');
-  return (await switchWorkspace(next)) ? next : null;
-}
-
-async function openFiles() {
-  if (!supportsFilePicker) {
-    byId('uploadFilesInput').click();
-    return;
-  }
-  const handles = await window.showOpenFilePicker({ multiple: true });
-  const target = await memoryWorkspaceForFiles();
-  if (!target) return;
-  const paths = [];
-  for (const handle of handles) {
-    const path = uniquePath(target, handle.name);
-    const file = await handle.getFile();
-    if (target.addFile(path, { file }, handle)) paths.push(path);
-  }
-  await explorer.refresh();
-  if (paths.length > 0) await openFile(paths[0]);
-}
-
-function checkUploadSize(files) {
-  const total = files.reduce((sum, file) => sum + file.size, 0);
-  if (files.length > LIMITS.maxUploadFiles) {
-    throw new WorkspaceError(`Upload up to ${LIMITS.maxUploadFiles.toLocaleString()} files at a time.`);
-  }
-  if (total > LIMITS.maxUploadBytes) {
-    throw new WorkspaceError('Upload up to 200 MB at a time.');
-  }
-}
-
-async function handleFileUpload(event) {
-  const files = [...event.target.files];
-  event.target.value = '';
-  if (files.length === 0) return;
-  checkUploadSize(files);
-  const target = await memoryWorkspaceForFiles();
-  if (!target) return;
-  const paths = [];
-  let skipped = 0;
-  for (const file of files) {
-    const path = uniquePath(target, file.name);
-    if (target.addFile(path, { file })) paths.push(path);
-    else skipped += 1;
-  }
-  await explorer.refresh();
-  if (skipped > 0) toast(`Skipped ${countFiles(skipped)} with names that aren't valid.`, 'warning');
-  if (paths.length > 0) await openFile(paths[0]);
-}
-
-async function handleFolderUpload(event) {
-  const all = [...event.target.files];
-  event.target.value = '';
-  if (all.length === 0) return;
-
-  const entries = [];
-  let skipped = 0;
-  let invalid = 0;
-  for (const file of all) {
-    const segments = file.webkitRelativePath.split('/').slice(1);
-    if (segments.some((segment) => SKIPPED_DIRECTORIES.has(segment))) {
-      skipped += 1;
-    } else {
-      const path = normalizePath(segments.join('/'));
-      if (path) entries.push({ path, file });
-      else invalid += 1;
-    }
-  }
-  checkUploadSize(entries.map((entry) => entry.file));
-
-  const folderName = all[0].webkitRelativePath.split('/')[0] || 'Upload';
-  const next = new MemoryWorkspace(folderName, `upload:${folderName}`);
-  entries.forEach(({ path, file }) => next.addFile(path, { file }));
-  if (!(await switchWorkspace(next))) return;
-  if (skipped > 0) toast(`Skipped ${countFiles(skipped)} in folders like node_modules and .git.`);
-  if (invalid > 0) toast(`Skipped ${countFiles(invalid)} with names that aren't valid.`, 'warning');
 }
 
 // ── File operations ──────────────────────────────────────────────────────────
@@ -852,10 +1137,14 @@ async function deleteEntry(entry) {
   const onDisk = workspace.kind === 'folder';
   const what = entry.kind === 'directory' ? 'folder and everything in it' : 'file';
   const message = onDisk
-    ? `${entry.path}: this ${what} will be permanently deleted from your computer. It won't go to the Recycle Bin.`
+    ? `${entry.path}: this ${what} will be permanently deleted from your computer. It won't go to the Recycle Bin, but Rewind keeps a copy of text files.`
     : `${entry.path}: this ${what} will be removed from the workspace.`;
   if (!(await confirmDialog(`Delete ${entry.name}?`, message, 'Delete', 'danger'))) return;
 
+  const doomed = entry.kind === 'file'
+    ? [entry.path]
+    : (await workspace.listAllFiles()).filter((path) => path.startsWith(`${entry.path}/`));
+  for (const path of doomed.slice(0, LIMITS.maxOpenTabs * 10)) await captureBeforeDelete(path);
   await workspace.remove(entry.path, entry.kind);
   await terminal?.fileRemoved(entry.path);
   tabs.filter((tab) => isInside(tab.path, entry.path)).forEach(disposeTab);
@@ -902,11 +1191,9 @@ async function exportZip() {
   setSaveStatus(`Exported ${entries.length} files`);
 }
 
-// ── Search ───────────────────────────────────────────────────────────────────
+// ── Reading files ────────────────────────────────────────────────────────────
 
-let searchRun = 0;
-let searchTimer = null;
-
+// The open tab's text if there is one, otherwise the file. Null for large files.
 async function fileText(path) {
   const tab = tabFor(path);
   if (tab) return tab.model.getValue();
@@ -915,182 +1202,40 @@ async function fileText(path) {
   return decodeFile((await workspace.read(path)).bytes).text;
 }
 
-function clipLine(line, column) {
-  const start = Math.max(0, column - 40);
-  const clipped = line.slice(start, start + LIMITS.maxSearchLineLength).trim();
-  return start > 0 ? `...${clipped}` : clipped;
-}
-
-function renderSearchGroup(path, matches) {
-  const group = createElement('div', { className: 'cb-search-group' });
-  group.append(createElement('div', { className: 'cb-search-file', text: path, attributes: { title: path } }));
-  matches.forEach(({ lineNumber, column, line }) => {
-    const row = createElement('button', {
-      className: 'cb-search-row',
-      attributes: { type: 'button', title: `Line ${lineNumber}` },
-    });
-    row.append(
-      createElement('span', { className: 'cb-search-line', text: String(lineNumber) }),
-      createElement('span', { className: 'cb-search-text', text: clipLine(line, column) }),
-    );
-    row.addEventListener('click', () => {
-      guard(() => openFile(path, { lineNumber, column: column + 1 }));
-    });
-    group.append(row);
-  });
-  return group;
-}
-
-async function runSearch() {
-  const run = ++searchRun;
-  const query = byId('searchInput').value;
-  const results = byId('searchResults');
-  const status = byId('searchStatus');
-  results.replaceChildren();
-  if (!query.trim()) {
-    status.textContent = '';
-    return;
-  }
-  status.textContent = 'Searching...';
-
-  const matchCase = byId('searchCase').checked;
-  const needle = matchCase ? query : query.toLowerCase();
-  const files = workspace.searchablePaths?.() ?? await workspace.listAllFiles();
-  let total = 0;
-  let unread = 0;
-  let scanned = 0;
-
-  for (const path of files) {
-    if (run !== searchRun) return;
-    let text;
-    try {
-      text = await fileText(path);
-    } catch (error) {
-      text = null;
-    }
-    if (text === null) {
-      unread += 1;
-    } else {
-      const matches = [];
-      const lines = text.split(/\r?\n/);
-      for (let index = 0; index < lines.length && total < LIMITS.maxSearchResults; index += 1) {
-        const haystack = matchCase ? lines[index] : lines[index].toLowerCase();
-        const column = haystack.indexOf(needle);
-        if (column !== -1) {
-          matches.push({ lineNumber: index + 1, column, line: lines[index] });
-          total += 1;
-        }
-      }
-      if (matches.length > 0) results.append(renderSearchGroup(path, matches));
-    }
-    scanned += 1;
-    if (total >= LIMITS.maxSearchResults) break;
-    if (scanned % 25 === 0) await new Promise((resolve) => { window.setTimeout(resolve, 0); });
-  }
-  if (run !== searchRun) return;
-
-  const capped = total >= LIMITS.maxSearchResults ? ` Showing the first ${total}.` : '';
-  const skippedNote = unread > 0 ? ` Skipped ${countFiles(unread)} that were large or not text.` : '';
-  const limitNote = workspace.searchIsLimited ? " GitHub search covers files you've opened or changed." : '';
-  status.textContent = `${total} ${total === 1 ? 'match' : 'matches'} in ${countFiles(scanned)}.${capped}${skippedNote}${limitNote}`;
-}
-
 const githubPanelVisible = () => !byId('githubView').hidden;
 
+const SIDEBAR_TITLES = {
+  explorer: 'Explorer',
+  search: 'Search',
+  github: 'Source control',
+  problems: 'Problems',
+  rewind: 'Rewind',
+};
+
+// Clicking the icon of the view that's already open hides the sidebar, as in VS Code.
+function activityClick(view, event) {
+  const fromBar = Boolean(event?.target?.closest?.('.cb-activity'));
+  const open = !byId('workbench').classList.contains('sidebar-hidden');
+  if (fromBar && open && byId(`${view}Tab`).getAttribute('aria-selected') === 'true') {
+    toggleSidebar();
+    return undefined;
+  }
+  return showSidebarView(view);
+}
+
 function showSidebarView(view) {
-  ['explorer', 'search', 'github'].forEach((name) => {
+  ['explorer', 'search', 'github', 'problems', 'rewind'].forEach((name) => {
     byId(`${name}View`).hidden = name !== view;
     byId(`${name}Tab`).setAttribute('aria-selected', String(name === view));
   });
+  byId('sideTitle').textContent = SIDEBAR_TITLES[view];
+  renderCloseButton();
   byId('workbench').classList.remove('sidebar-hidden');
   if (view === 'search') byId('searchInput').focus();
   if (view === 'github') return githubPanel.open();
+  if (view === 'problems') problemsPanel?.render();
+  if (view === 'rewind') return rewindPanel?.render();
   return undefined;
-}
-
-// ── Quick open ───────────────────────────────────────────────────────────────
-
-let quickOpenFiles = [];
-let quickOpenIndex = 0;
-
-// Returns a score for a subsequence match, or -1. Names score above folders.
-function fuzzyScore(path, query) {
-  const lowerPath = path.toLowerCase();
-  let position = -1;
-  let gaps = 0;
-  for (const character of query) {
-    const next = lowerPath.indexOf(character, position + 1);
-    if (next === -1) return -1;
-    if (position !== -1) gaps += next - position - 1;
-    position = next;
-  }
-  const inName = baseName(lowerPath).includes(query) ? 1000 : 0;
-  return inName - gaps - path.length / 100;
-}
-
-function renderQuickOpen() {
-  const query = byId('quickOpenInput').value.trim().toLowerCase();
-  const results = query
-    ? quickOpenFiles
-      .map((path) => ({ path, score: fuzzyScore(path, query) }))
-      .filter((item) => item.score !== -1)
-      .sort((a, b) => b.score - a.score)
-      .map((item) => item.path)
-    : quickOpenFiles;
-  const shown = results.slice(0, LIMITS.maxQuickOpenResults);
-  quickOpenIndex = Math.min(quickOpenIndex, Math.max(shown.length - 1, 0));
-
-  const container = byId('quickOpenResults');
-  container.replaceChildren(...shown.map((path, index) => {
-    const row = createElement('button', {
-      className: `cb-quick-row${index === quickOpenIndex ? ' is-active' : ''}`,
-      attributes: { type: 'button', role: 'option', 'aria-selected': String(index === quickOpenIndex), tabindex: '-1' },
-    });
-    row.dataset.path = path;
-    row.append(
-      createElement('span', { className: 'cb-quick-name', text: baseName(path) }),
-      createElement('span', { className: 'cb-quick-dir', text: parentPath(path) }),
-    );
-    row.addEventListener('click', () => chooseQuickOpen(path));
-    return row;
-  }));
-  if (shown.length === 0) {
-    container.append(createElement('p', { className: 'cb-quick-empty', text: 'No matching files.' }));
-  }
-  container.querySelector('.is-active')?.scrollIntoView({ block: 'nearest' });
-}
-
-function chooseQuickOpen(path) {
-  byId('quickOpen').close();
-  guard(() => openFile(path));
-}
-
-async function showQuickOpen() {
-  const dialog = byId('quickOpen');
-  const input = byId('quickOpenInput');
-  input.value = '';
-  quickOpenIndex = 0;
-  quickOpenFiles = [];
-  renderQuickOpen();
-  dialog.showModal();
-  input.focus();
-  quickOpenFiles = await workspace.listAllFiles();
-  if (dialog.open) renderQuickOpen();
-}
-
-function handleQuickOpenKeydown(event) {
-  const rows = [...byId('quickOpenResults').querySelectorAll('.cb-quick-row')];
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-    event.preventDefault();
-    if (rows.length === 0) return;
-    const step = event.key === 'ArrowDown' ? 1 : -1;
-    quickOpenIndex = (quickOpenIndex + step + rows.length) % rows.length;
-    renderQuickOpen();
-  } else if (event.key === 'Enter') {
-    event.preventDefault();
-    const path = rows[quickOpenIndex]?.dataset.path;
-    if (path) chooseQuickOpen(path);
-  }
 }
 
 // ── Layout and theme ─────────────────────────────────────────────────────────
@@ -1154,18 +1299,19 @@ function toggleTheme() {
 const actions = {
   'new-file': () => newFile(),
   'new-folder': () => newFolder(),
-  'open-folder': openFolder,
-  'open-files': openFiles,
+  'open-folder': () => opener.openFolder(),
+  'open-files': () => opener.openFiles(),
   'upload-folder': () => byId('uploadFolderInput').click(),
   'upload-files': () => byId('uploadFilesInput').click(),
-  'reopen-folder': reopenFolder,
+  'reopen-folder': () => opener.reopenFolder(),
+  'close-workspace': closeWorkspace,
   save: async () => {
     if (activeTab) await saveTab(activeTab);
   },
   'save-all': saveAll,
   download: downloadCurrent,
   'export-zip': exportZip,
-  'quick-open': showQuickOpen,
+  'quick-open': () => quickOpen.show(),
   'toggle-agent': () => agentPanel?.toggle(),
   'toggle-sidebar': toggleSidebar,
   'toggle-terminal': () => terminal?.toggle(),
@@ -1178,9 +1324,27 @@ const actions = {
   'run-file': runFile,
   'commit-push': () => githubPanel.quickCommit(),
   'toggle-theme': toggleTheme,
-  'show-explorer': () => showSidebarView('explorer'),
-  'show-search': () => showSidebarView('search'),
-  'show-github': () => showSidebarView('github'),
+  'show-explorer': (event) => activityClick('explorer', event),
+  'show-search': (event) => activityClick('search', event),
+  'show-github': (event) => activityClick('github', event),
+  'show-problems': (event) => activityClick('problems', event),
+  'show-rewind': (event) => activityClick('rewind', event),
+  'run-project': runProject,
+  format: formatActive,
+  split: toggleSplit,
+  settings: showSettings,
+  'file-preview': showFilePreview,
+  'viewer-close': () => viewer.close(),
+  'viewer-edit': () => viewer.editSource(),
+  'viewer-download': () => viewer.download(),
+  'open-recent': (event) => projects.showMenu(event),
+  'template-react': () => projects.createFromTemplate('react'),
+  'template-express': () => projects.createFromTemplate('express'),
+  'template-site': () => projects.createFromTemplate('site'),
+  'template-python': () => projects.createFromTemplate('python'),
+  'replace-all': () => search.replaceAll(),
+  'privacy-ledger': () => ledger.show(),
+  'terminal-review-deleted': () => terminal?.reviewDeleted(),
   reload: () => window.location.reload(),
 };
 
@@ -1197,7 +1361,7 @@ function setupCommands() {
     }
     setFileMenuOpen(false);
     const trigger = event.target.closest('[data-action]');
-    if (trigger) guard(() => actions[trigger.dataset.action]?.());
+    if (trigger) guard(() => actions[trigger.dataset.action]?.(event));
   });
 
   document.addEventListener('keydown', (event) => {
@@ -1227,20 +1391,9 @@ function setupCommands() {
     } else guard(() => actions[action]());
   }, true);
 
-  byId('uploadFilesInput').addEventListener('change', (event) => guard(() => handleFileUpload(event)));
-  byId('uploadFolderInput').addEventListener('change', (event) => guard(() => handleFolderUpload(event)));
-
-  byId('searchInput').addEventListener('input', () => {
-    window.clearTimeout(searchTimer);
-    searchTimer = window.setTimeout(() => guard(runSearch), 300);
-  });
-  byId('searchCase').addEventListener('change', () => guard(runSearch));
-
-  byId('quickOpenInput').addEventListener('input', () => {
-    quickOpenIndex = 0;
-    renderQuickOpen();
-  });
-  byId('quickOpenInput').addEventListener('keydown', handleQuickOpenKeydown);
+  opener.attach();
+  search.attach();
+  quickOpen.attach();
 
   window.addEventListener('focus', () => guard(checkExternalChanges));
   window.addEventListener('beforeunload', (event) => {
@@ -1270,12 +1423,40 @@ function setupGlobalErrorHandling() {
 // ── Startup ──────────────────────────────────────────────────────────────────
 
 const explorer = new Explorer({
-  onOpenFile: (path) => guard(() => openFile(path)),
+  onOpenFile: (path) => guard(() => openAny(path)),
   onRename: (entry) => guard(() => renameEntry(entry)),
   onDelete: (entry) => guard(() => deleteEntry(entry)),
   onNewFile: (directory) => guard(() => newFile(directory)),
   onNewFolder: (directory) => guard(() => newFolder(directory)),
 });
+
+// What the extracted modules need. Getters, because these values change over time.
+const ctx = {
+  storage,
+  scratchId: SCRATCH_ID,
+  get workspace() { return workspace; },
+  get explorer() { return explorer; },
+  get terminal() { return terminal; },
+  get githubPanel() { return githubPanel; },
+  githubPanelVisible: () => githubPanelVisible(),
+  guard,
+  fileText,
+  openFile,
+  openAny,
+  activateTab,
+  tabFor,
+  captureVersion,
+  replaceContent,
+  saveTab,
+  isScratch,
+  switchWorkspace,
+  showSidebarView,
+  scheduleSessionSave,
+};
+const search = createSearch(ctx);
+const quickOpen = createQuickOpen(ctx);
+const projects = createProjects(ctx);
+const opener = createOpening(ctx);
 
 // The CodeBmax agent will use this. See docs/CODEBMAX.md.
 const app = {
@@ -1289,12 +1470,25 @@ const app = {
     };
   },
   getWorkspace: () => workspace,
+  setBadge,
+  renderChangeBadge,
   showExplorer: () => showSidebarView('explorer'),
   showGitHub: () => showSidebarView('github'),
   switchWorkspace,
   saveAll,
   syncTabs,
   saveSession,
+  ledger,
+  compare,
+  restoreText,
+  restoreAndSave,
+  captureVersion,
+  showBlame,
+  clearBlame,
+  moveToBranch,
+  forgetBranchState,
+  getProjectEnv,
+  applyTerminalDeletions,
   discardGitHubChanges,
   applyTerminalChange,
   afterTerminalSync,
@@ -1309,31 +1503,97 @@ const app = {
   openFile: (path, line = 1) => openFile(path, { lineNumber: line, column: 1 }),
 };
 
-function createEditor() {
-  editor = monaco.editor.create(byId('editor'), {
+// Commands that also appear in Monaco's F1 list.
+const PALETTE = [
+  ['Run the open file', 'run-file'],
+  ['Close folder or repository', 'close-workspace'],
+  ['Run a project script', 'run-project'],
+  ['Commit and push', 'commit-push'],
+  ['Format with Prettier', 'format'],
+  ['Split the editor', 'split'],
+  ['Show Rewind', 'show-rewind'],
+  ['Show Problems', 'show-problems'],
+  ['Open settings', 'settings'],
+  ['Show where your code went', 'privacy-ledger'],
+];
+
+function makeEditor(host) {
+  const created = monaco.editor.create(host, {
     model: null,
     theme: monacoThemeFor(currentTheme()),
     automaticLayout: true,
     fontFamily: 'ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace',
-    fontSize: 14,
-    minimap: { enabled: window.innerWidth > 1100 },
     scrollBeyondLastLine: false,
     renderWhitespace: 'selection',
     bracketPairColorization: { enabled: true },
     // Flags hidden and look-alike characters, which can disguise malicious code.
     unicodeHighlight: { ambiguousCharacters: true, invisibleCharacters: true },
+    ...settings.editorOptions(),
   });
-  editor.onDidChangeCursorPosition(() => {
-    renderStatus();
-    scheduleSessionSave();
+  created.onDidChangeCursorPosition(() => {
+    if (created === editor) {
+      renderStatus();
+      scheduleSessionSave();
+    }
   });
-  editor.onDidChangeModel(renderStatus);
+  created.onDidChangeModel(renderStatus);
+  created.onDidFocusEditorText(() => focusEditor(created));
+  PALETTE.forEach(([label, action]) => {
+    created.addAction({
+      id: `codebmax.${action}`,
+      label: `CodeBmax: ${label}`,
+      run: () => guard(() => actions[action]()),
+    });
+  });
+  return created;
+}
 
-  // There's no project context in the browser, so type errors about imports would be false.
-  const typescript = monaco.typescript ?? monaco.languages.typescript;
-  const diagnostics = { noSemanticValidation: true, noSyntaxValidation: false };
-  typescript?.typescriptDefaults?.setDiagnosticsOptions(diagnostics);
-  typescript?.javascriptDefaults?.setDiagnosticsOptions(diagnostics);
+function createEditor() {
+  codeIntel = new CodeIntel(monaco);
+  primaryEditor = makeEditor(byId('editor'));
+  editor = primaryEditor;
+  problemsPanel = new ProblemsPanel({
+    getMonaco: () => monaco,
+    pathForUri: (uri) => (tabFor(uri.path.slice(1)) ? uri.path.slice(1) : null),
+    onOpen: (path, position) => guard(() => openFile(path, position)),
+    setBadge,
+  });
+  // Markers change on almost every keystroke, so redraw the list at most a few times a second.
+  let problemsTimer = null;
+  monaco.editor.onDidChangeMarkers(() => {
+    window.clearTimeout(problemsTimer);
+    problemsTimer = window.setTimeout(() => problemsPanel.render(), 250);
+  });
+  problemsPanel.render();
+
+  // Go to definition can land in a file that isn't open yet.
+  monaco.editor.registerEditorOpener({
+    openCodeEditor(source, resource, selection) {
+      if (resource.scheme !== 'file') return false;
+      const line = selection?.startLineNumber ?? selection?.lineNumber ?? 1;
+      const column = selection?.startColumn ?? selection?.column ?? 1;
+      guard(() => openFile(resource.path.slice(1), { lineNumber: line, column }));
+      return true;
+    },
+  });
+
+  // Shift+Alt+F, using Prettier for the languages it knows.
+  const formatProvider = {
+    provideDocumentFormattingEdits: async (model, options) => {
+      const path = model.uri.path.slice(1);
+      if (!canFormat(path)) return [];
+      try {
+        const text = await formatText(path, model.getValue(), options.tabSize);
+        return [{ range: model.getFullModelRange(), text }];
+      } catch (error) {
+        toast(`${baseName(path)} couldn't be formatted. Check it for syntax errors.`, 'warning');
+        return [];
+      }
+    },
+  };
+  ['javascript', 'typescript', 'json', 'css', 'scss', 'less', 'html', 'markdown', 'yaml'].forEach((language) => {
+    monaco.languages.registerDocumentFormattingEditProvider(language, formatProvider);
+  });
 }
 
 async function start() {
@@ -1347,6 +1607,28 @@ async function start() {
   previewPanel = new PreviewPanel(app);
   terminal.preview = previewPanel;
   githubPanel = new GitHubPanel(app);
+  rewindPanel = new RewindPanel({
+    storage,
+    getWorkspaceId: () => workspace.id,
+    getActivePath: () => activeTab?.path ?? null,
+    pathExists: (path) => workspace.exists(path),
+    onCompare: (version) => guard(async () => {
+      const text = await storage.getVersionText(version.id);
+      if (text === null) {
+        toast('This version is no longer stored.', 'warning');
+        return;
+      }
+      await compare({
+        title: version.path,
+        path: version.path,
+        original: text,
+        leftLabel: `${version.label}, ${new Date(version.savedAt).toLocaleString()}`,
+        rightLabel: 'Your current version',
+        actions: [{ label: 'Restore this version', kind: 'primary', run: () => restoreText(version.path, text) }],
+      });
+    }),
+    onRestoreDeleted: (item) => guard(() => restoreDeleted(item)),
+  });
   byId('browserNote').hidden = supportsFolderAccess;
   renderStatus();
 
@@ -1354,6 +1636,8 @@ async function start() {
   if (!storage.available) {
     toast('Browser storage is unavailable, so unsaved work can\'t be recovered after closing this tab.', 'warning', 8000);
   }
+  await ledger.load();
+  await guard(() => projects.renderRecents());
   await explorer.setWorkspace(workspace);
 
   try {
@@ -1368,8 +1652,8 @@ async function start() {
   byId('editorLoading').hidden = true;
   renderPanels();
 
-  await guard(renderReopenButton);
-  await guard(restoreLastSession);
+  await guard(() => opener.renderReopenButton());
+  if (!(await guard(openFromAddress))) await guard(restoreLastSession);
   if (githubPanel.handleCallbackResult()) await guard(() => showSidebarView('github'));
 }
 

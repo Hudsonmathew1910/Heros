@@ -14,6 +14,8 @@ function base64ToBytes(encoded) {
   return bytes;
 }
 
+export { base64ToBytes };
+
 function sameBytes(a, b) {
   return a.length === b.length && a.every((value, index) => value === b[index]);
 }
@@ -34,6 +36,8 @@ export class GitHubWorkspace extends BaseWorkspace {
     this.changes = new Map(); // path > { bytes } or { sha }, plus mode, size and lastModified
     this.deleted = new Set();
     this.emptyDirectories = new Set();
+    this.unselected = new Set(); // Changes left out of the next commit.
+    this.conflicts = new Set(); // Changed here and on GitHub.
     this.cache = new Map(); // sha > bytes
     this.cachedBytes = 0;
     this.applyTree(tree);
@@ -70,21 +74,62 @@ export class GitHubWorkspace extends BaseWorkspace {
     const previous = this.remote;
     const tree = await githubApi.tree(this.owner, this.repo, this.branch);
     this.applyTree(tree);
-    return [...this.changes.keys(), ...this.deleted]
+    const conflicts = [...this.changes.keys(), ...this.deleted]
       .filter((path) => previous.get(path)?.sha !== this.remote.get(path)?.sha);
+    conflicts.forEach((path) => this.conflicts.add(path));
+    return conflicts;
   }
 
-  async switchToBranch(branch) {
+  // Keeps uncommitted changes, which is what a partial commit needs.
+  async reloadBranch(branch) {
     const tree = await githubApi.tree(this.owner, this.repo, branch);
     this.branch = branch;
     this.applyTree(tree);
-    this.clearChanges();
+  }
+
+  // Forgets changes that have reached GitHub.
+  markCommitted(paths) {
+    paths.forEach((path) => {
+      this.changes.delete(path);
+      this.deleted.delete(path);
+      this.unselected.delete(path);
+      this.conflicts.delete(path);
+    });
+    if (this.changes.size === 0 && this.deleted.size === 0) this.emptyDirectories.clear();
+  }
+
+  // Gives up one local change, leaving GitHub's version.
+  dropChange(path) {
+    this.markCommitted([path]);
+  }
+
+  setSelected(path, selected) {
+    if (selected) this.unselected.delete(path);
+    else this.unselected.add(path);
+  }
+
+  // The version on GitHub as text, or null for a file that isn't there.
+  async remoteText(path) {
+    const entry = this.remote.get(path);
+    if (!entry) return null;
+    return new TextDecoder('utf-8', { ignoreBOM: true }).decode(await this.#download(entry.sha));
   }
 
   clearChanges() {
     this.changes.clear();
     this.deleted.clear();
     this.emptyDirectories.clear();
+    this.unselected.clear();
+    this.conflicts.clear();
+  }
+
+  // Cheap to compute, and changes whenever anything the snapshot holds changes.
+  changeFingerprint() {
+    const changes = [];
+    this.changes.forEach((change, path) => changes.push(`${path}:${change.lastModified}:${change.size}:${change.sha ?? ''}`));
+    return [changes, [...this.deleted], [...this.unselected], [...this.conflicts], [...this.emptyDirectories]]
+      .map((part) => part.join('\u0002'))
+      .join('\u0001');
   }
 
   // What's needed to reopen this repository later.
@@ -107,6 +152,8 @@ export class GitHubWorkspace extends BaseWorkspace {
       changes: [...this.changes.entries()],
       deleted: [...this.deleted],
       emptyDirectories: [...this.emptyDirectories],
+      unselected: [...this.unselected],
+      conflicts: [...this.conflicts],
       remoteShas,
     };
   }
@@ -117,9 +164,13 @@ export class GitHubWorkspace extends BaseWorkspace {
     this.changes = new Map(snapshot.changes);
     this.deleted = new Set(snapshot.deleted);
     this.emptyDirectories = new Set(snapshot.emptyDirectories);
-    return Object.entries(snapshot.remoteShas)
+    this.unselected = new Set(snapshot.unselected ?? []);
+    this.conflicts = new Set(snapshot.conflicts ?? []);
+    const conflicts = Object.entries(snapshot.remoteShas)
       .filter(([path, sha]) => (this.remote.get(path)?.sha ?? null) !== sha)
       .map(([path]) => path);
+    conflicts.forEach((path) => this.conflicts.add(path));
+    return conflicts;
   }
 
   #allPaths() {
@@ -290,16 +341,20 @@ export class GitHubWorkspace extends BaseWorkspace {
     const changes = [...this.changes.keys()].map((path) => ({
       path,
       status: this.remote.has(path) && !this.deleted.has(path) ? 'Modified' : 'Added',
+      selected: !this.unselected.has(path),
+      conflict: this.conflicts.has(path),
     }));
     this.deleted.forEach((path) => {
-      if (!this.changes.has(path)) changes.push({ path, status: 'Deleted' });
+      if (!this.changes.has(path)) {
+        changes.push({ path, status: 'Deleted', selected: !this.unselected.has(path), conflict: this.conflicts.has(path) });
+      }
     });
     return changes.sort((a, b) => a.path.localeCompare(b.path));
   }
 
   commitPayload() {
     const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-    const files = [...this.changes.entries()].map(([path, change]) => {
+    const files = [...this.changes.entries()].filter(([path]) => !this.unselected.has(path)).map(([path, change]) => {
       const mode = change.mode ?? DEFAULT_MODE;
       if (change.sha) return { path, mode, sha: change.sha };
       try {
@@ -308,7 +363,7 @@ export class GitHubWorkspace extends BaseWorkspace {
         throw new WorkspaceError(`${baseName(path)} isn't UTF-8 text, so it can't be committed from here.`);
       }
     });
-    const deletes = [...this.deleted].filter((path) => !this.changes.has(path));
+    const deletes = [...this.deleted].filter((path) => !this.changes.has(path) && !this.unselected.has(path));
     return { files, deletes };
   }
 }

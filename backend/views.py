@@ -274,7 +274,6 @@ def optional_login_json(f):
         uid = request.session.get('user_id')
         if not uid:
             session_key_raw = request.headers.get('X-Session-Id', '')
-            print(f"[DEBUG] {request.path} | X-Session-Id: {session_key_raw} | Cookie: {request.COOKIES.get('sessionid')}")
             if session_key_raw:
                 from django.contrib.sessions.backends.db import SessionStore
                 for sk in session_key_raw.split(','):

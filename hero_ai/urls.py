@@ -24,7 +24,9 @@ urlpatterns = [
     path('infinsight/', include('infinsight.urls')),
     path('zuno/', include('zuno.urls')),
     path('codebmax/', include('codebmax.urls')),
-    
+    # CodeBmax's Python sandbox. Served only on its own host, never on the Heros host.
+    path('__codebmax/', include('codebmax.sandbox_urls')),
+
     # Catch-all pattern to force custom 404 even in DEBUG mode (excluding admin so APPEND_SLASH still works)
     re_path(r'^(?!admin(?:/|$)).*$', views.custom_404),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

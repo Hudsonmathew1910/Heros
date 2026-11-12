@@ -190,6 +190,10 @@ export class Explorer {
     this.#showContextMenu(items, event.clientX, event.clientY);
   }
 
+  showMenu(items, x, y) {
+    this.#showContextMenu(items, x, y);
+  }
+
   #showContextMenu(items, x, y) {
     this.contextMenu.replaceChildren(...items.map(([label, action]) => {
       const button = createElement('button', { text: label, attributes: { type: 'button', role: 'menuitem' } });
