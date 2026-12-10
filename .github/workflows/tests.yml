@@ -1,0 +1,44 @@
+# Runs the Heros tests on every push and pull request.
+#
+# Uses SQLite and test-only secrets from hero_ai/settings_test.py, so it needs no
+# repository secrets and never touches the Neon database.
+
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Check for missing migrations
+        run: python manage.py makemigrations --check --dry-run --settings=hero_ai.settings_test
+
+      - name: Run tests
+        # Named apps only: test_upload.py at the top level is a manual script, not a test.
+        run: python manage.py test backend infinsight zuno --settings=hero_ai.settings_test --noinput
