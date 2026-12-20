@@ -266,11 +266,11 @@ class Baymax:
 
     _TOKEN_BUDGETS = {
         "text_chat":      2048,
-        "coding":         8192,
+        "coding":         8192, 
         "voice":          256,
         "web_search":     3072,       # hotels, flights and the like are long lists
         "file_analysis":  8192,
-        "zeno_plus":      4096,
+        "zeno_plus":      4096,     
         "zeno_eco":       2048,
         "zeno_voice":     256,
         "zeno_shadow":    4096,

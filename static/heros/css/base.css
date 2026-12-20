@@ -412,6 +412,8 @@ body.sidebar-collapsed .sb-foot .sk-lines { display: none; }
 .spin { display: inline-block; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* With animations off in the system settings everything stands still, except what shows that Heros is
+   loading, listening or playing: without movement those look stuck */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
+  *:not(.spin, .sk, .spinner, .word, .words-wrapper, .thinking, .typing-dots span, .step-spinner, .ins-processing-spinner, .processing, .pl circle, .is-loading *, .listening, .mic-ripple, .vs-dot, .volume-bars .bar), *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
 }
