@@ -125,6 +125,10 @@ class FileHandler:
         text_content = []
         try:
             import docx
+            from backend.file_safety import zip_problem
+            with open(file_path, "rb") as f:
+                if zip_problem(f.read()):
+                    return ""
             doc = docx.Document(file_path)
             for block in doc.iter_inner_content():      # paragraphs and tables, in page order
                 if hasattr(block, "rows"):

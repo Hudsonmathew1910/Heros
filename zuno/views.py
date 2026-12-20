@@ -1,4 +1,5 @@
 import json
+import logging
 from urllib.parse import quote_plus
 import os
 import time
@@ -10,29 +11,18 @@ from ytmusicapi import YTMusic
 from backend.hero_model import Baymax
 from backend import llm_registry, trace
 
+logger = logging.getLogger("hero_ai.views")
+
 def get_groq_client(request):
     """Resolve the Groq API key dynamically from the database for the authenticated user."""
-    from backend.models import User, Api
+    from backend.accounts import find_user
+    from backend.models import Api
     from backend.encryption import decrypt_api_key
 
     # Strictly fetch from the logged-in user's database settings
-    user_id = request.session.get('user_id')
-    if not user_id:
-        # Check X-Session-Id header (for extension requests)
-        session_key_raw = request.headers.get('X-Session-Id')
-        if session_key_raw:
-            from django.contrib.sessions.backends.db import SessionStore
-            for sk in session_key_raw.split(','):
-                sk = sk.strip()
-                if not sk: continue
-                s = SessionStore(session_key=sk)
-                user_id = s.get('user_id')
-                if user_id:
-                    break
-
-    if user_id:
+    user = find_user(request)[0]
+    if user:
         try:
-            user = User.objects.get(user_id=user_id)
             api_obj = Api.objects.filter(user=user, model_name='Groq').first()
             if api_obj:
                 api_key = decrypt_api_key(api_obj.api_key_encrypted)
@@ -47,7 +37,8 @@ def get_groq_client(request):
 def index(request):
     """Render the Zuno AI Music Assistant frontend."""
     # Require authentication to view the Zuno page
-    if not request.session.get('user_id'):
+    from backend.accounts import cookie_user
+    if not cookie_user(request):
         return redirect('/?login=zuno')         # the home page says why and opens the sign-in dialog
 
     # Check if the user has a Groq API key configured
@@ -125,7 +116,7 @@ def process_audio(request):
                 break  # Stop if successful
             except Exception as e:
                 call.failed(e)
-                errors.append(f"{model_name}: {str(e)}")
+                errors.append(f"{model_name}: {type(e).__name__}")
                 continue
 
         if not response_content:
@@ -169,7 +160,7 @@ def process_audio(request):
                 if platform == "youtube":
                     fallback_url = f"https://www.youtube.com/results?search_query={quote_plus(query + ' official audio')}"
                 else:
-                    fallback_url = f"https://music.youtube.com/search?q={query}"
+                    fallback_url = f"https://music.youtube.com/search?q={quote_plus(query)}"
                     
                 return JsonResponse({
                     "status": "play_extension",
@@ -178,7 +169,8 @@ def process_audio(request):
                     "message": f"Playing '{query}' on {'YouTube' if platform == 'youtube' else 'YouTube Music'}."
                 })
             except Exception as e:
-                return JsonResponse({"error": f"Failed to play on YouTube: {str(e)}"}, status=500)
+                logger.error("Zuno could not play: %s", e)
+                return JsonResponse({"error": "Failed to play on YouTube. Please try again."}, status=500)
 
         elif intent == "search_artist":
             try:
@@ -205,7 +197,8 @@ def process_audio(request):
                     "results": top_5
                 })
             except Exception as e:
-                return JsonResponse({"error": f"Failed to search YT Music: {str(e)}"}, status=500)
+                logger.error("Zuno could not search: %s", e)
+                return JsonResponse({"error": "Failed to search YT Music. Please try again."}, status=500)
 
         else:
             return JsonResponse({"error": f"Unknown intent: {intent}"}, status=400)
@@ -213,4 +206,5 @@ def process_audio(request):
     except json.JSONDecodeError:
         return JsonResponse({"error": "Invalid JSON payload"}, status=400)
     except Exception as e:
-        return JsonResponse({"error": f"Internal server error: {str(e)}"}, status=500)
+        logger.error("Zuno failed: %s", e, exc_info=True)
+        return JsonResponse({"error": "Internal server error. Please try again."}, status=500)

@@ -16,8 +16,8 @@ import time
 import requests
 from django.conf import settings
 from requests.adapters import HTTPAdapter
-from urllib3.connection import HTTPSConnection
-from urllib3.connectionpool import HTTPSConnectionPool
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 from urllib3.exceptions import NewConnectionError
 
 logger = logging.getLogger(__name__)
@@ -42,7 +42,7 @@ def is_public(address: str) -> bool:
     return ip.is_global and not ip.is_multicast
 
 
-class _PublicConnection(HTTPSConnection):
+class _PublicOnly:
     def _new_conn(self):
         sock = super()._new_conn()
         # Looking at the real connection, not at a DNS answer, cannot be fooled by a name that changes its address
@@ -52,14 +52,28 @@ class _PublicConnection(HTTPSConnection):
         return sock
 
 
+class _PublicConnection(_PublicOnly, HTTPSConnection):
+    pass
+
+
+class _PublicHttpConnection(_PublicOnly, HTTPConnection):
+    pass
+
+
 class _PublicPool(HTTPSConnectionPool):
     ConnectionCls = _PublicConnection
 
 
-class _PublicAdapter(HTTPAdapter):
+class _PublicHttpPool(HTTPConnectionPool):
+    ConnectionCls = _PublicHttpConnection
+
+
+class PublicAdapter(HTTPAdapter):
+    """Only connects to public addresses, also after a redirect. Use it with trust_env = False."""
+
     def init_poolmanager(self, *args, **kwargs):
         super().init_poolmanager(*args, **kwargs)
-        self.poolmanager.pool_classes_by_scheme = {"https": _PublicPool}
+        self.poolmanager.pool_classes_by_scheme = {"https": _PublicPool, "http": _PublicHttpPool}
 
 
 # Sites where people find MCP projects. Their pages are not servers: a POST there fails with 404 or 422.
@@ -87,7 +101,7 @@ class McpClient:
         if not getattr(settings, "MCP_ALLOW_LOCAL", False):
             if not url.lower().startswith("https://"):
                 raise McpError("The address must start with https://")
-            self._http.mount("https://", _PublicAdapter())
+            self._http.mount("https://", PublicAdapter())
         self._http.headers.update({
             "User-Agent": "HerosAI/1.0", "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream", **(headers or {})})

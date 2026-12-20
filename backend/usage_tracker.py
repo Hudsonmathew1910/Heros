@@ -101,14 +101,9 @@ def get_client_ip(request) -> str:
     """
     Extract client IP address from Django HTTP request.
     """
-    if not request:
-        return ""
-    x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-    if x_forwarded_for:
-        ip = x_forwarded_for.split(',')[0].strip()
-    else:
-        ip = request.META.get('REMOTE_ADDR', '')
-    return ip
+    # Same rule as for the guest limits: the first address in X-Forwarded-For can be made up by the client.
+    # 45 is the size of the column; a longer one would lose the whole log entry.
+    return get_guest_ip(request)[:45] if request else ""
 
 def estimate_token_count(text: str) -> int:
     """

@@ -129,10 +129,10 @@ Latest user query: {query}
             continue
         try:
             logger.info(f"[query_rewriter] Attempting Gemini rewrite with key index {idx}")
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{llm_registry.get('gemini', 'query_rewriter')}:generateContent?key={gk}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{llm_registry.get('gemini', 'query_rewriter')}:generateContent"
             r = requests.post(
                 url,
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "x-goog-api-key": gk},
                 json={
                     "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                     "generationConfig": {

@@ -10,6 +10,12 @@ from .models import (
 )
 from .notifications import send_broadcast
 
+
+def _record(modeladmin, request, user, what):
+    """In the admin's own history, with the name of the admin. Users can delete their activity log, not this."""
+    modeladmin.log_change(request, user, what)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Custom User Admin with Quick Security Actions
 # ─────────────────────────────────────────────────────────────────────────────
@@ -26,6 +32,7 @@ def revoke_all_api_keys(modeladmin, request, queryset):
             action="API_KEYS_REVOKED_BY_ADMIN",
             details=f"Admin revoked {updated} active API key(s)."
         )
+        _record(modeladmin, request, user, f"Revoked {updated} API key(s)")
     modeladmin.message_user(request, f"Successfully revoked {count} API key(s) across {queryset.count()} user(s).", messages.SUCCESS)
 
 @admin.action(description="⭐ Upgrade Selected Users to Enterprise Developer Tier")
@@ -41,6 +48,7 @@ def upgrade_to_enterprise(modeladmin, request, queryset):
             action="UPGRADED_TO_ENTERPRISE",
             details="Admin upgraded user to Enterprise Developer tier."
         )
+        _record(modeladmin, request, user, "Upgraded to Enterprise Developer")
     modeladmin.message_user(request, f"Successfully upgraded {updated_count} user(s) to Enterprise tier.", messages.SUCCESS)
 
 @admin.action(description="🚫 Ban Developer Account & Revoke Access")
@@ -48,21 +56,33 @@ def ban_developer_account(modeladmin, request, queryset):
     count = 0
     for user in queryset:
         DeveloperApiKey.objects.filter(user=user).update(is_active=False)
+        User.objects.filter(pk=user.pk).update(is_banned=True)      # ends the login and the API (accounts.py)
         ActivityLog.objects.create(
             user=user,
             action="ACCOUNT_BANNED_BY_ADMIN",
             details="Admin restricted developer account access."
         )
+        _record(modeladmin, request, user, "Banned the account")
         count += 1
     modeladmin.message_user(request, f"Restricted account access and revoked keys for {count} user(s).", messages.WARNING)
+
+@admin.action(description="✅ Lift the Ban (API keys stay off until the user turns them on)")
+def unban_developer_account(modeladmin, request, queryset):
+    count = 0
+    for user in queryset:
+        User.objects.filter(pk=user.pk).update(is_banned=False)
+        ActivityLog.objects.create(user=user, action="ACCOUNT_UNBANNED_BY_ADMIN", details="Admin restored account access.")
+        _record(modeladmin, request, user, "Lifted the ban")
+        count += 1
+    modeladmin.message_user(request, f"Restored account access for {count} user(s).", messages.SUCCESS)
 
 
 @admin.register(User)
 class UserAdmin(admin.ModelAdmin):
-    list_display = ('name', 'email', 'google_id', 'is_superuser', 'created_at')
+    list_display = ('name', 'email', 'google_id', 'is_superuser', 'is_banned', 'created_at')
     search_fields = ('name', 'email')
-    list_filter = ('is_superuser', 'created_at')
-    actions = [revoke_all_api_keys, upgrade_to_enterprise, ban_developer_account]
+    list_filter = ('is_superuser', 'is_banned', 'created_at')
+    actions = [revoke_all_api_keys, upgrade_to_enterprise, ban_developer_account, unban_developer_account]
 
 
 @admin.register(Api)

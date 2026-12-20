@@ -332,7 +332,7 @@ const errorCardBody = document.getElementById('errorCardBody');
         errorCard.style.display = 'block';
     } else {
         errorCardTitle.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> Oops, something went wrong';
-        errorCardBody.innerHTML = message;
+        errorCardBody.textContent = message;
         errorCard.style.display = 'block';
     }
 }
