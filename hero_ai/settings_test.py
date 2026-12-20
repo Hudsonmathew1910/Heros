@@ -10,6 +10,13 @@ os.environ.setdefault("SECRET_KEY", "test-only-key-not-for-any-real-deployment")
 # A fixed, valid Fernet key, used only in tests.
 os.environ.setdefault("ENCRYPTION_KEY", "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=")
 
+# Fake AI keys, set before .env is read, so tests act the same with and without a .env
+# and never use a real key. The live model checks are the one thing that needs real keys.
+if not os.environ.get("RUN_LIVE_MODEL_CHECKS"):
+    for _name in ("Gemini_K", "Groq_", "Openrouter_k", "HF_TOKEN_"):
+        for _number in (1, 2, 3):
+            os.environ[f"{_name}{_number}"] = "test-only-key"
+
 from .settings import *  # noqa: E402,F401,F403
 from .settings import BASE_DIR  # noqa: E402
 

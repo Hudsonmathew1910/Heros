@@ -87,9 +87,11 @@ class MainChatGuestTests(TestCase):
 
     def test_rate_limit_json(self):
         c = Client(REMOTE_ADDR="10.1.1.1")
-        for _ in range(10):
-            chat(c, model="Halo")
-        code, d = chat(c)
+        # One fixed window: a new minute starting halfway through would reset the count
+        with mock.patch("django_ratelimit.core._get_window", return_value=2_000_000_000):
+            for _ in range(10):
+                chat(c, model="Halo")
+            code, d = chat(c)
         self.assertEqual(code, 200)
         self.assertIn("too quickly", d["reply"])
 
