@@ -1,5 +1,8 @@
 import logging
 import time
+from urllib.parse import urlsplit
+
+from django.conf import settings
 from django.core.exceptions import PermissionDenied, SuspiciousOperation
 from django.http import Http404, JsonResponse
 from django_ratelimit.exceptions import Ratelimited
@@ -21,6 +24,51 @@ class RequestSizeLimitMiddleware:
         if content_length and int(content_length) > self.max_bytes:
             return JsonResponse({'error': 'Payload too large'}, status=413)
         return self.get_response(request)
+
+class CrossSiteRequestMiddleware:
+    """
+    Stops other websites from acting with a visitor's login (CSRF). Most API views are csrf_exempt, because the Zeno
+    extension calls them too, so the Origin header, which every browser sends with such a request, is checked here.
+    Calls without cookies stay open to all sites: guest chat and the developer API.
+    """
+    SAFE_METHODS = ('GET', 'HEAD', 'OPTIONS', 'TRACE')
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.method not in self.SAFE_METHODS and self._from_another_site(request) and (
+                settings.SESSION_COOKIE_NAME in request.COOKIES or request.path.startswith('/api/auth/')):
+            return JsonResponse({'status': 'fail', 'message': 'Requests from other websites are not allowed.'}, status=403)
+        return self.get_response(request)
+
+    @staticmethod
+    def _from_another_site(request) -> bool:
+        origin = request.headers.get('Origin')
+        if not origin:                                          # not a browser
+            return False
+        site = urlsplit(origin)
+        if site.scheme and site.scheme not in ('http', 'https'):        # a browser extension
+            return False
+        return site.netloc != request.META.get('HTTP_HOST', request.META.get('SERVER_NAME')) \
+            and origin not in settings.CSRF_TRUSTED_ORIGINS
+
+
+class SecurityHeadersMiddleware:
+    """
+    Adds a Content-Security-Policy. It has no script-src: the pages use inline scripts, and the preview of web pages
+    made by the AI (a sandboxed frame) inherits the policy and loads libraries from any site.
+    """
+    POLICY = "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        response.headers.setdefault('Content-Security-Policy', self.POLICY)
+        return response
+
 
 class GlobalExceptionHandlerMiddleware:
     """

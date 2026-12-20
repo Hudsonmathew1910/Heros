@@ -1,4 +1,5 @@
 import json
+import logging
 import secrets
 import hashlib
 import time
@@ -8,7 +9,8 @@ from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
-from backend.views import login_required_json
+from backend.views import limit_posts, login_required_json, user_key, validate_password
+from backend.accounts import bind
 from django.core.mail import send_mail
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
@@ -16,12 +18,22 @@ from backend.models import DeveloperApiKey, ExternalProviderKeys, ApiUsageTracki
 from backend.encryption import encrypt_api_key, decrypt_api_key
 from backend.usage_tracker import log_activity
 
+logger = logging.getLogger("hero_ai.views")
+
+
 def _error_response(message, status_code=400):
     return JsonResponse({"error": message}, status=status_code)
 
 
+def _failed(what, error):
+    """An unexpected error: the details go to the log only."""
+    logger.error("%s: %s", what, error, exc_info=True)
+    return _error_response(f"{what}. Please try again later.", 500)
+
+
 @csrf_exempt
 @login_required_json
+@limit_posts('30/h', key=user_key)
 def generate_api_key(request):
     if request.method != "POST":
         return _error_response("Method not allowed", 405)
@@ -291,10 +303,11 @@ def save_external_keys(request):
 
         return JsonResponse({"success": True, "message": "External keys saved securely."})
     except Exception as e:
-        return _error_response(f"Failed to save keys: {str(e)}", 500)
+        return _failed("Failed to save keys", e)
 
 @csrf_exempt
 @login_required_json
+@limit_posts('60/h', key=user_key)
 def test_external_key(request):
     if request.method != "POST":
         return _error_response("Method not allowed", 405)
@@ -361,10 +374,12 @@ def test_external_key(request):
     except urllib.error.URLError as e:
         return JsonResponse({"success": False, "error": f"Network error: {str(e.reason)}"})
     except Exception as e:
-        return JsonResponse({"success": False, "error": f"Validation failed: {str(e)}"})
+        logger.warning("Key test failed: %s", type(e).__name__)
+        return JsonResponse({"success": False, "error": "The key could not be tested."})
 
 @csrf_exempt
 @login_required_json
+@limit_posts('5/h', key=user_key)
 def send_help_email(request):
     if request.method != "POST":
         return _error_response("Method not allowed", 405)
@@ -418,7 +433,7 @@ def send_help_email(request):
             "message": f"Support ticket #{ticket_id} submitted successfully! Our engineering team will respond to {user_email} shortly."
         })
     except Exception as e:
-        return _error_response(f"Failed to submit support request: {str(e)}", 500)
+        return _failed("Failed to submit support request", e)
 
 @csrf_exempt
 @login_required_json
@@ -688,6 +703,7 @@ def get_platform_usage(request):
 
 @csrf_exempt
 @login_required_json
+@limit_posts('5/h', key=user_key)
 def request_quota_increase(request):
     if request.method != "POST":
         return _error_response("Method not allowed", 405)
@@ -713,11 +729,12 @@ def request_quota_increase(request):
             "message": f"Quota increase request for {requested_tier} submitted successfully! Our team will process it within 24 hours."
         })
     except Exception as e:
-        return _error_response(f"Failed to submit request: {str(e)}", 500)
+        return _failed("Failed to submit request", e)
 
 
 @csrf_exempt
 @login_required_json
+@limit_posts('10/h', key=user_key)
 def change_password(request):
     if request.method != "POST":
         return _error_response("Method not allowed", 405)
@@ -738,8 +755,9 @@ def change_password(request):
         if new_password != confirm_password:
             return _error_response("New password and confirmation do not match.")
 
-        if len(new_password) < 8:
-            return _error_response("New password must be at least 8 characters long.")
+        problem = validate_password(new_password)
+        if problem:
+            return _error_response(problem)
 
         user = request.user_obj
         if user.password_hash and not check_password(current_password, user.password_hash):
@@ -747,6 +765,7 @@ def change_password(request):
 
         user.password_hash = make_password(new_password)
         user.save()
+        bind(request.session, user)         # this browser stays logged in, all others are logged out
 
         log_activity(
             user=user,
@@ -760,7 +779,7 @@ def change_password(request):
             "message": "Password updated successfully."
         })
     except Exception as e:
-        return _error_response(f"Failed to update password: {str(e)}", 500)
+        return _failed("Failed to update password", e)
 
 
 @csrf_exempt
@@ -773,13 +792,14 @@ def purge_request_logs(request):
         user = request.user_obj
         usage_deleted, _ = ApiUsageTracking.objects.filter(user=user).delete()
         activity_deleted, _ = ActivityLog.objects.filter(user=user).delete()
+        log_activity(user=user, action="LOGS_PURGED", details=f"Deleted {activity_deleted} activity logs", request=request)
 
         return JsonResponse({
             "success": True,
             "message": f"Historical logs purged successfully ({usage_deleted} API records, {activity_deleted} activity logs)."
         })
     except Exception as e:
-        return _error_response(f"Failed to purge logs: {str(e)}", 500)
+        return _failed("Failed to purge logs", e)
 
 
 @csrf_exempt
@@ -807,7 +827,7 @@ def delete_developer_account(request):
             "redirect_url": "/"
         })
     except Exception as e:
-        return _error_response(f"Failed to delete account: {str(e)}", 500)
+        return _failed("Failed to delete account", e)
 
 
 @csrf_exempt

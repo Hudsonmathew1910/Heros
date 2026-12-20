@@ -51,8 +51,8 @@ SESSION_COOKIE_AGE = 1209600  # 2 weeks
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SECURE = not DEBUG   # 🔥 False in development (HTTP), True in production (HTTPS)
 SESSION_SAVE_EVERY_REQUEST = False
-SESSION_COOKIE_SAMESITE = "None" if not DEBUG else "Lax" # 🔥 Lax in development, None in production
-CSRF_COOKIE_SAMESITE = "None" if not DEBUG else "Lax"    # 🔥 Lax in development, None in production
+# Lax: other sites cannot use a visitor's login. The Zeno extension is not affected: Chrome sends it all cookies.
+SESSION_COOKIE_SAMESITE = "Lax"
 
 # SITE_URL for dynamic origin trust
 SITE_URL = os.getenv('SITE_URL', 'https://hero-s-ai.alwaysdata.net')
@@ -72,7 +72,7 @@ if os.getenv('RENDER_EXTERNAL_URL'):
 CSRF_COOKIE_HTTPONLY = True  # Hardened
 CSRF_COOKIE_SECURE = not DEBUG    # 🔥 False in development (HTTP), True in production (HTTPS)
 CSRF_USE_SESSIONS = False
-CSRF_COOKIE_SAMESITE = "None" if not DEBUG else "Lax" # 🔥 Lax in development, None in production
+CSRF_COOKIE_SAMESITE = "Lax"
 
 # Authentication
 AUTH_USER_MODEL = 'auth.User'  # Use default Django user model
@@ -136,6 +136,8 @@ MIDDLEWARE = [
     'whitenoise.middleware.WhiteNoiseMiddleware',  # Serve static files in production
     'hero_ai.middleware.RequestSizeLimitMiddleware',
     'hero_ai.middleware.RequestMetricsMiddleware',
+    'hero_ai.middleware.SecurityHeadersMiddleware',
+    'hero_ai.middleware.CrossSiteRequestMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -254,8 +256,15 @@ CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
         'LOCATION': 'hero-ai-cache',
-    }
+    },
+    # The counters of the rate limits have their own place, so nobody can push them out by filling the cache
+    'ratelimit': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'hero-ai-ratelimit',
+        'OPTIONS': {'MAX_ENTRIES': 50_000},
+    },
 }
+RATELIMIT_USE_CACHE = 'ratelimit'
 
 
 # ─────────────────────────────────────────────────────────────────────────────

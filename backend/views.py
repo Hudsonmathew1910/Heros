@@ -35,6 +35,7 @@ from functools import wraps
 from django.shortcuts import render, redirect
 from django.http import JsonResponse, HttpResponse
 from django.contrib.auth.hashers import make_password, check_password
+from django.contrib.auth.password_validation import CommonPasswordValidator
 from django.conf import settings as django_settings
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -42,6 +43,9 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.db import connections, close_old_connections
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.utils.crypto import constant_time_compare
+from django_ratelimit.core import is_ratelimited
+from .accounts import bind, cookie_user, find_user
 from .models import User, Api, Chat, Setting, ChatSession, ExternalProviderKeys, UserMcpServer, UserSkill
 from .encryption import encrypt_api_key, decrypt_api_key
 from .hero_model import Baymax
@@ -69,16 +73,7 @@ GUEST_ALLOWED_MODES = {'text', 'Voice Chat', 'voice_message', 'zeno_eco', 'zeno_
 
 
 def _is_logged_in(request) -> bool:
-    if request.session.get('user_id'):
-        return True
-    sk_raw = request.headers.get('X-Session-Id', '')
-    if sk_raw:
-        from django.contrib.sessions.backends.db import SessionStore
-        for sk in sk_raw.split(','):
-            sk = sk.strip()
-            if sk and SessionStore(session_key=sk).get('user_id'):
-                return True
-    return False
+    return find_user(request)[0] is not None
 
 
 def _guest_rate(rate):
@@ -90,6 +85,30 @@ def _guest_rate(rate):
 
 def _guest_ip_key(group, request):
     return get_guest_ip(request)
+
+
+def user_key(group, request):
+    """For limit_posts below login_required_json: counts per account."""
+    return str(request.user_obj.user_id)
+
+
+def limit_posts(*rates, key=_guest_ip_key):
+    """At most this many POSTs, such as '10/m', for one address (or one `key`). Then the answer is 429."""
+    def decorator(f):
+        @wraps(f)
+        def wrapper(request, *args, **kwargs):
+            # A list, not a generator: every rate must count this request
+            if any([is_ratelimited(request, group=f.__qualname__, key=key, rate=rate, method='POST', increment=True)
+                    for rate in rates]):
+                return too_many_tries()
+            return f(request, *args, **kwargs)
+        return wrapper
+    return decorator
+
+
+def too_many_tries():
+    message = "Too many tries. Please wait a while and try again."
+    return JsonResponse({"status": "fail", "message": message, "error": message}, status=429)
 
 # Reusable thread pool for async DB writes
 _db_executor = ThreadPoolExecutor(max_workers=4)
@@ -298,7 +317,11 @@ def _log_in(request, user):
         'user_email': user.email,
         'user_name':  user.name,
     })
+    bind(request.session, user)
     request.session.set_expiry(1209600)
+
+
+BANNED_MESSAGE = "This account has been suspended. Please contact support."
 
 
 def is_valid_email(email):
@@ -306,9 +329,13 @@ def is_valid_email(email):
 
 
 def validate_password(password):
-    if len(password) < 6:                      return "Password must be at least 6 characters"
+    if len(password) < 8:                      return "Password must be at least 8 characters"
     if not any(c.isupper() for c in password): return "Password must contain uppercase letter"
     if not any(c.isdigit() for c in password): return "Password must contain a number"
+    try:
+        CommonPasswordValidator().validate(password)
+    except ValidationError:
+        return "This password is too common. Choose another one"
     return None
 
 
@@ -319,65 +346,23 @@ def validate_password(password):
 def login_required_json(f):
     @wraps(f)
     def wrapper(request, *args, **kwargs):
-        uid = request.session.get('user_id')
-        if not uid:
-            session_key_raw = request.headers.get('X-Session-Id')
-            if session_key_raw:
-                from django.contrib.sessions.backends.db import SessionStore
-                for sk in session_key_raw.split(','):
-                    sk = sk.strip()
-                    if not sk: continue
-                    s = SessionStore(session_key=sk)
-                    uid = s.get('user_id')
-                    if uid:
-                        request.session = s
-                        break
+        user, session = find_user(request)
         # Fallback to standard Django authentication if logged in via Admin
-        if not uid and getattr(request, 'user', None) and request.user.is_authenticated:
-            try:
-                request._cached_user = User.objects.get(email=request.user.email)
-                request.user_obj = request._cached_user
-                return f(request, *args, **kwargs)
-            except User.DoesNotExist:
-                pass
+        if not user and getattr(request, 'user', None) and request.user.is_authenticated and request.user.email:
+            user, session = User.objects.filter(email=request.user.email, is_banned=False).first(), request.session
 
-        if not uid:
+        if not user:
             return JsonResponse({"status": "fail", "message": "Authentication required"}, status=401)
-        try:
-            if not hasattr(request, '_cached_user'):
-                request._cached_user = User.objects.get(user_id=uid)
-            request.user_obj = request._cached_user
-        except User.DoesNotExist:
-            request.session.flush()
-            return JsonResponse({"status": "fail", "message": "Session invalid"}, status=401)
+        request.user_obj, request.session = user, session
         return f(request, *args, **kwargs)
     return wrapper
 
 def optional_login_json(f):
     @wraps(f)
     def wrapper(request, *args, **kwargs):
-        uid = request.session.get('user_id')
-        if not uid:
-            session_key_raw = request.headers.get('X-Session-Id', '')
-            if session_key_raw:
-                from django.contrib.sessions.backends.db import SessionStore
-                for sk in session_key_raw.split(','):
-                    sk = sk.strip()
-                    if not sk: continue
-                    s = SessionStore(session_key=sk)
-                    uid = s.get('user_id')
-                    if uid:
-                        request.session = s
-                        break
-        
-        request.user_obj = None
-        if uid:
-            try:
-                if not hasattr(request, '_cached_user'):
-                    request._cached_user = User.objects.get(user_id=uid)
-                request.user_obj = request._cached_user
-            except User.DoesNotExist:
-                pass
+        request.user_obj, session = find_user(request)
+        if session is not None:
+            request.session = session
         return f(request, *args, **kwargs)
     return wrapper
 
@@ -388,13 +373,7 @@ def platform_view(request):
     """
     Renders the Developer Platform dashboard HTML template with logged in user and setting context.
     """
-    uid = request.session.get('user_id')
-    user = None
-    if uid:
-        try:
-            user = User.objects.get(user_id=uid)
-        except User.DoesNotExist:
-            pass
+    user = cookie_user(request)
     if not user:
         return redirect('/?login=platform')     # the home page says why and opens the sign-in dialog
     
@@ -443,11 +422,10 @@ def json_only(f):
 
 def home(request):
     username = None
-    user_id = request.session.get('user_id')
     email = None
-    if user_id:
+    user = cookie_user(request)
+    if user:
         try:
-            user = User.objects.get(user_id=user_id)
             email = user.email
             settings = Setting.objects.get(user=user)
             if settings.user_name:
@@ -473,18 +451,19 @@ def chat_page(request, chat_id):
 
 def landing(request):
     """Public landing / marketing page."""
-    is_authenticated = bool(request.session.get('user_id'))
+    is_authenticated = cookie_user(request) is not None
     return render(request, 'landing.html', {'is_authenticated': is_authenticated})
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
 @csrf_exempt
+@limit_posts('10/m', '30/h')
 @json_only
 def signup_view(request):
     d = request.json_data
-    name     = d.get('name', '').strip()
-    email    = d.get('email', '').strip().lower()
-    password = d.get('password', '')
+    name     = str(d.get('name', '')).strip()[:150]
+    email    = str(d.get('email', '')).strip().lower()
+    password = str(d.get('password', ''))
 
     if not all([name, email, password]):
         return JsonResponse({"status": "fail", "message": "All fields required"}, status=400)
@@ -518,27 +497,37 @@ def signup_view(request):
     except Exception as e:
         return safe_error_response(request, logger, "Signup", e)
 @csrf_exempt
+@limit_posts('10/m', '60/h')
 @json_only
 def login_view(request):
     d        = request.json_data
-    email    = d.get('email', '').strip().lower()
-    password = d.get('password', '')
+    email    = str(d.get('email', '')).strip().lower()
+    password = str(d.get('password', ''))
 
     if not all([email, password]):
         return JsonResponse({"status": "fail", "message": "Email and password required"}, status=400)
     if not is_valid_email(email):
         return JsonResponse({"status": "fail", "message": "Invalid email format"}, status=400)
 
+    # Wrong passwords also count per account, because guesses can come from many addresses
+    failures = dict(group='login_failures', key=lambda group, request: email, rate='20/15m')
+    if is_ratelimited(request, increment=False, **failures):
+        return too_many_tries()
+
     try:
-        try:
-            user = User.objects.get(email=email)
-            if not check_password(password, user.password_hash):
-                return JsonResponse({"status": "fail", "message": "Invalid credentials"}, status=401)
-        except User.DoesNotExist:
+        from backend.usage_tracker import log_activity
+        user = User.objects.filter(email=email).first()
+        if not user:
+            make_password(password)         # as slow as a check, so the time does not tell who has an account
+        if not user or not check_password(password, user.password_hash):
+            is_ratelimited(request, increment=True, **failures)
+            if user:
+                log_activity(user=user, action="LOGIN_FAILED", details="Wrong password", request=request)
             return JsonResponse({"status": "fail", "message": "Invalid credentials"}, status=401)
+        if user.is_banned:
+            return JsonResponse({"status": "fail", "message": BANNED_MESSAGE}, status=403)
 
         _log_in(request, user)
-        from backend.usage_tracker import log_activity
         log_activity(user=user, action="LOGIN_SUCCESS", details=f"User logged in: {user.email}", request=request)
         has_keys = Api.objects.filter(user=user, model_name__in=['Gemini', 'OpenRouter']).exists()
         has_groq = Api.objects.filter(user=user, model_name='Groq').exists()
@@ -564,7 +553,6 @@ def logout_view(request):
 @csrf_exempt
 @optional_login_json
 def check_session(request):
-    uid = request.session.get('user_id')
     if not getattr(request, 'user_obj', None):
         return JsonResponse({"status": "fail", "logged_in": False, "authenticated": False})
     
@@ -596,7 +584,7 @@ def _safe_next(request, url) -> str:
 
 
 def google_login(request):
-    flow = request.GET.get('flow', 'signin')
+    flow = 'signup' if request.GET.get('flow') == 'signup' else 'signin'
     next_url = _safe_next(request, request.GET.get('next'))
     state = secrets.token_urlsafe(24)
     request.session['oauth_flow'] = flow
@@ -614,13 +602,20 @@ def google_login(request):
     }))
 
 
+def _google_setup(request, user, next_url):
+    """The last step of a new Google account: the home page asks for a name and a password."""
+    request.session['setup_user_id'] = str(user.user_id)
+    # Preserve next_url for the final step
+    return redirect('/?' + urlencode({'action': 'google_setup', 'next': next_url}) if next_url != '/' else '/?action=google_setup')
+
+
 def google_callback(request):
     code = request.GET.get('code')
     if not code:
         return render(request, 'home.html', {'error': 'Google login failed'})
     # The answer must belong to the login this browser started.
     state = request.session.pop('oauth_state', None)
-    if not state or not secrets.compare_digest(state, request.GET.get('state', '')):
+    if not state or not constant_time_compare(state, request.GET.get('state', '')):
         return render(request, 'home.html', {'error': 'Google login expired. Please try again.'})
     try:
         redirect_uri = f"{django_settings.SITE_URL}/auth/google/callback"
@@ -652,9 +647,16 @@ def google_callback(request):
         try:
             user = User.objects.get(email=email)
             # Email exists
+            if user.is_banned:
+                return render(request, 'home.html', {'error': BANNED_MESSAGE})
             if not user.google_id:
                 user.google_id = google_id
+                # Signing up with a password does not prove who owns the address, and Google just did. Whoever made
+                # this account may be someone else, so their password and sessions end, and the owner chooses a new one.
+                had_password, user.password_hash = bool(user.password_hash), ''
                 user.save()
+                if had_password:
+                    return _google_setup(request, user, next_url)
             
             # Whether signin or signup, if user exists, just log them in directly
             _log_in(request, user)
@@ -674,10 +676,7 @@ def google_callback(request):
             )
             Setting.objects.create(user=user)
 
-            request.session['setup_user_id'] = str(user.user_id)
-            
-            # Preserve next_url for the final step
-            return redirect('/?' + urlencode({'action': 'google_setup', 'next': next_url}) if next_url != '/' else '/?action=google_setup')
+            return _google_setup(request, user, next_url)
 
     except Exception as e:
         logger.exception("Google OAuth callback error")
@@ -690,8 +689,8 @@ def complete_google_signup(request):
         return JsonResponse({"status": "fail", "message": "Invalid session"}, status=400)
         
     d = request.json_data
-    username = d.get('username', '').strip()
-    password = d.get('password', '')
+    username = str(d.get('username', '')).strip()[:150]
+    password = str(d.get('password', ''))
     
     if not username or not password:
         return JsonResponse({"status": "fail", "message": "Username and password required"}, status=400)
@@ -701,7 +700,7 @@ def complete_google_signup(request):
         return JsonResponse({"status": "fail", "message": err}, status=400)
         
     try:
-        user = User.objects.get(user_id=setup_user_id)
+        user = User.objects.get(user_id=setup_user_id, is_banned=False)
         user.name = username
         user.password_hash = make_password(password)
         user.save()
@@ -722,8 +721,8 @@ def complete_google_signup(request):
                 "user_id":      str(user.user_id),
                 "name":         user.name,
                 "email":        user.email,
-                "has_api_keys": False,
-                "has_groq_key": False,
+                "has_api_keys": Api.objects.filter(user=user, model_name__in=['Gemini', 'OpenRouter']).exists(),
+                "has_groq_key": Api.objects.filter(user=user, model_name='Groq').exists(),
             },
         })
     except User.DoesNotExist:
@@ -1850,7 +1849,7 @@ def transcribe_audio(request):
         audio_file.seek(0)
     except Exception as e:
         logger.error(f"Transcribe request parsing failed: {e}")
-        return JsonResponse({'status': 'fail', 'message': f"Request parsing failed: {str(e)}"}, status=400)
+        return JsonResponse({'status': 'fail', 'message': 'The audio could not be read.'}, status=400)
     
     gemini_key, _, groq_key = get_user_api_keys(request.user_obj)
     if not groq_key and not gemini_key:

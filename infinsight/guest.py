@@ -58,9 +58,9 @@ def validate_gemini_key(key: str) -> bool:
     """Cheap check: list models with the key."""
     import urllib.request
     import urllib.error
-    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={key}&pageSize=1"
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url), timeout=8) as resp:
+    url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1"
+    try:        # the key goes in a header: addresses end up in logs
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"x-goog-api-key": key}), timeout=8) as resp:
             return resp.status == 200
     except urllib.error.HTTPError:
         return False

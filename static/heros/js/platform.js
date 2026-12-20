@@ -675,10 +675,10 @@
                 const data = await res.json();
                 closeKeyModal();
                 if (data.success) {
-                    customAlert(`Project "${data.project.name}" created successfully!`, 'Project Created', 'success');
+                    customAlert(`Project "${escapeHtml(data.project.name)}" created successfully!`, 'Project Created', 'success');
                     loadProjectsList(data.project.project_id);
                 } else {
-                    customAlert(data.error || 'Failed to create project', 'Error', 'error');
+                    customAlert(escapeHtml(data.error || 'Failed to create project'), 'Error', 'error');
                 }
             } catch(e) {
                 closeKeyModal();
@@ -697,8 +697,8 @@
                     const sidebarItems = document.getElementById('project-list-items');
                     if (sidebarItems) {
                         sidebarItems.innerHTML = projects.map(p => `
-                            <div class="menu-item project-item" data-project-id="${p.project_id}" onclick="selectProject('${p.project_id}', '${p.name}'); document.getElementById('projectPopover').classList.remove('show'); event.stopPropagation();" style="padding: 6px 10px;">
-                                <i class="fa-solid fa-folder"></i> <span>${p.name}</span>
+                            <div class="menu-item project-item" data-project-id="${p.project_id}" onclick="selectProject('${p.project_id}', ${jsArg(p.name)}); document.getElementById('projectPopover').classList.remove('show'); event.stopPropagation();" style="padding: 6px 10px;">
+                                <i class="fa-solid fa-folder"></i> <span>${escapeHtml(p.name)}</span>
                             </div>
                         `).join('');
                     }
@@ -708,7 +708,7 @@
                     if (filterSelect) {
                         const currentVal = filterSelect.value;
                         filterSelect.innerHTML = '<option value="all">All projects</option>' + projects.map(p => `
-                            <option value="${p.project_id}">${p.name}</option>
+                            <option value="${p.project_id}">${escapeHtml(p.name)}</option>
                         `).join('');
                         if (selectProjectId) filterSelect.value = selectProjectId;
                         else filterSelect.value = currentVal;
@@ -816,7 +816,7 @@
                             </div>
                             <h3 style="margin: 0;">Unable to Create Key</h3>
                         </div>
-                        <p class="pf-modal-text">${data.error || 'Failed to generate key'}</p>
+                        <p class="pf-modal-text">${escapeHtml(data.error || 'Failed to generate key')}</p>
                         <div class="modal-footer" style="display: flex; justify-content: space-between; gap: 10px;">
                             <button class="btn btn-outline" onclick="closeKeyModal()">Cancel</button>
                             ${isMissingKeys ? `
@@ -900,9 +900,9 @@
                 const data = await res.json();
                 closeKeyModal();
                 if(data.success) {
-                    customAlert(data.message, "Quota Request Received", "success");
+                    customAlert(escapeHtml(data.message), "Quota Request Received", "success");
                 } else {
-                    customAlert(data.error || "Failed to submit request", "Error", "error");
+                    customAlert(escapeHtml(data.error || "Failed to submit request"), "Error", "error");
                 }
             } catch(e) {
                 closeKeyModal();
@@ -1001,7 +1001,7 @@
                             reqLogTbody.innerHTML += `
                                 <tr>
                                     <td>${timeStr}</td>
-                                    <td>${log.model || log.model_used || 'Unknown'}</td>
+                                    <td>${escapeHtml(log.model || log.model_used || 'Unknown')}</td>
                                     <td>${log.tokens || 0}</td>
                                     <td>${(log.latency_ms || 0).toFixed(0)}ms</td>
                                     <td style="color:${statusColor}; font-weight:500;"><span class="badge">${log.status_code || 200}</span></td>
@@ -1019,7 +1019,7 @@
                             actLogTbody.innerHTML += `
                                 <tr>
                                     <td>${timeStr}</td>
-                                    <td><span class="badge">${log.action}</span></td>
+                                    <td><span class="badge">${escapeHtml(log.action)}</span></td>
                                     <td style="color:var(--text-muted);">${escapeHtml(log.details || '')}</td>
                                 </tr>
                             `;
@@ -1045,6 +1045,11 @@
                 ['requests-chart', 'tokens-chart', 'project-usage-table-body'].forEach(id =>
                     HerosShell.settleSkeleton(document.getElementById(id), 'Could not load usage.'));
             }
+        }
+
+        /* Text as an argument inside onclick="...": first a JavaScript string, then safe for the attribute */
+        function jsArg(str) {
+            return escapeHtml(JSON.stringify(String(str ?? '')));
         }
 
         function escapeHtml(str) {
@@ -1173,7 +1178,7 @@
                     _allProjects = data.projects || [];
                     renderProjectsTable(_allProjects);
                 } else {
-                    if (tbody) tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--danger); padding: 20px;">${data.error || 'Failed to load projects'}</td></tr>`;
+                    if (tbody) tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--danger); padding: 20px;">${escapeHtml(data.error || 'Failed to load projects')}</td></tr>`;
                 }
             } catch(e) {
                 if (tbody) tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--danger); padding: 20px;">Error loading projects.</td></tr>';
@@ -1208,12 +1213,12 @@
                 <tr id="proj-row-${p.project_id}">
                     <td>
                         <div class="project-name-cell">
-                            <a class="project-title-link" onclick="viewProjectKeys('${p.project_id}', '${escapeHtml(p.name)}')">${escapeHtml(p.name)}</a>
+                            <a class="project-title-link" onclick="viewProjectKeys('${p.project_id}', ${jsArg(p.name)})">${escapeHtml(p.name)}</a>
                             <span class="project-id-subtext">${escapeHtml(p.client_id || '')}</span>
                         </div>
                     </td>
                     <td>
-                        <a class="project-keys-link" onclick="viewProjectKeys('${p.project_id}', '${escapeHtml(p.name)}')">
+                        <a class="project-keys-link" onclick="viewProjectKeys('${p.project_id}', ${jsArg(p.name)})">
                             ${p.keys_count} ${p.keys_count === 1 ? 'key' : 'keys'}
                         </a>
                     </td>
@@ -1240,10 +1245,10 @@
                             <button class="project-action-btn" title="View Usage" onclick="switchTab('usage')">
                                 <i class="fa-solid fa-chart-simple"></i>
                             </button>
-                            <button class="project-action-btn" title="API Keys" onclick="viewProjectKeys('${p.project_id}', '${escapeHtml(p.name)}')">
+                            <button class="project-action-btn" title="API Keys" onclick="viewProjectKeys('${p.project_id}', ${jsArg(p.name)})">
                                 <i class="fa-solid fa-database"></i>
                             </button>
-                            <button class="project-action-btn project-delete-btn" title="Delete Project" onclick="deleteProjectPrompt('${p.project_id}', '${escapeHtml(p.name)}')">
+                            <button class="project-action-btn project-delete-btn" title="Delete Project" onclick="deleteProjectPrompt('${p.project_id}', ${jsArg(p.name)})">
                                 <i class="fa-solid fa-trash"></i>
                             </button>
                         </div>
@@ -1258,7 +1263,7 @@
         }
 
         async function deleteProjectPrompt(projectId, projectName) {
-            const confirmed = await customConfirm(`Are you sure you want to delete project "${projectName}"? This will permanently delete this project, all API keys belonging to it, and its usage records.`);
+            const confirmed = await customConfirm(`Are you sure you want to delete project "${escapeHtml(projectName)}"? This will permanently delete this project, all API keys belonging to it, and its usage records.`);
             if (!confirmed) return;
 
             try {
@@ -1268,13 +1273,13 @@
                 });
                 const data = await res.json();
                 if (data.success) {
-                    customAlert(`Project "${projectName}" and its API keys have been deleted.`, 'Project Deleted', 'success');
+                    customAlert(`Project "${escapeHtml(projectName)}" and its API keys have been deleted.`, 'Project Deleted', 'success');
                     loadProjectsSection();
                     if (typeof loadProjectsList === 'function') loadProjectsList();
                     if (typeof loadKeys === 'function') loadKeys();
                     if (typeof loadUsage === 'function') loadUsage();
                 } else {
-                    customAlert(data.error || 'Failed to delete project', 'Error', 'error');
+                    customAlert(escapeHtml(data.error || 'Failed to delete project'), 'Error', 'error');
                 }
             } catch(e) {
                 customAlert('Failed to delete project', 'Error', 'error');
@@ -1376,7 +1381,7 @@
             filteredKeys.forEach((k, i) => {
                 const item = document.createElement('span');
                 item.style.cssText = 'display:flex;align-items:center;gap:5px;';
-                item.innerHTML = `<span style="width:10px;height:10px;border-radius:2px;background:${KEY_COLORS[i % KEY_COLORS.length]};display:inline-block;"></span> ${k}`;
+                item.innerHTML = `<span style="width:10px;height:10px;border-radius:2px;background:${KEY_COLORS[i % KEY_COLORS.length]};display:inline-block;"></span> ${escapeHtml(k)}`;
                 reqLegend.appendChild(item);
             });
             const srItem = document.createElement('span');
@@ -1742,12 +1747,12 @@
                 if (data.success) {
                     if (resEl) {
                         resEl.style.color = 'var(--accent)';
-                        resEl.innerHTML = `✓ ${data.message}`;
+                        resEl.textContent = `✓ ${data.message}`;
                     }
                 } else {
                     if (resEl) {
                         resEl.style.color = '#ef4444';
-                        resEl.innerHTML = `✗ ${data.error}`;
+                        resEl.textContent = `✗ ${data.error}`;
                     }
                 }
             } catch(e) {
@@ -2535,7 +2540,7 @@ console.log(data.choices[0].message.content);`;
                 if (res.ok && data.status === 'success') {
                     customAlert('Developer profile, organization, and primary role updated successfully.', 'Profile Saved', 'success');
                 } else {
-                    customAlert(data.message || 'Failed to update profile settings.', 'Error', 'error');
+                    customAlert(escapeHtml(data.message || 'Failed to update profile settings.'), 'Error', 'error');
                 }
             } catch (err) {
                 customAlert('Network error occurred while saving profile settings.', 'Connection Error', 'error');
@@ -2571,7 +2576,7 @@ console.log(data.choices[0].message.content);`;
                 if (res.ok && data.status === 'success') {
                     customAlert('Email notification preferences saved successfully.', 'Preferences Saved', 'success');
                 } else {
-                    customAlert(data.message || 'Failed to update notification settings.', 'Error', 'error');
+                    customAlert(escapeHtml(data.message || 'Failed to update notification settings.'), 'Error', 'error');
                 }
             } catch (err) {
                 customAlert('Network error occurred while saving notification settings.', 'Connection Error', 'error');
@@ -2615,11 +2620,11 @@ console.log(data.choices[0].message.content);`;
                 });
                 const data = await res.json();
                 if (res.ok && data.success) {
-                    customAlert(data.message || 'Support email submitted successfully!', 'Support Sent', 'success');
+                    customAlert(escapeHtml(data.message || 'Support email submitted successfully!'), 'Support Sent', 'success');
                     if (subjEl) subjEl.value = '';
                     if (msgEl) msgEl.value = '';
                 } else {
-                    customAlert(data.error || 'Failed to send support email.', 'Error', 'error');
+                    customAlert(escapeHtml(data.error || 'Failed to send support email.'), 'Error', 'error');
                 }
             } catch (err) {
                 customAlert('Network error while sending support email.', 'Connection Error', 'error');
@@ -2655,9 +2660,9 @@ console.log(data.choices[0].message.content);`;
                     document.getElementById('sett-sec-curr-pass').value = '';
                     document.getElementById('sett-sec-new-pass').value = '';
                     document.getElementById('sett-sec-confirm-pass').value = '';
-                    customAlert(data.message || 'Password updated successfully.', 'Security', 'success');
+                    customAlert(escapeHtml(data.message || 'Password updated successfully.'), 'Security', 'success');
                 } else {
-                    customAlert(data.error || 'Failed to update password.', 'Password Error', 'error');
+                    customAlert(escapeHtml(data.error || 'Failed to update password.'), 'Password Error', 'error');
                 }
             } catch (err) {
                 customAlert('Network error occurred while updating password.', 'Connection Error', 'error');
@@ -2676,9 +2681,9 @@ console.log(data.choices[0].message.content);`;
                 });
                 const data = await res.json();
                 if (res.ok && data.success) {
-                    customAlert(data.message || 'Logs purged successfully.', 'Purge Logs', 'success');
+                    customAlert(escapeHtml(data.message || 'Logs purged successfully.'), 'Purge Logs', 'success');
                 } else {
-                    customAlert(data.error || 'Failed to purge logs.', 'Purge Error', 'error');
+                    customAlert(escapeHtml(data.error || 'Failed to purge logs.'), 'Purge Error', 'error');
                 }
             } catch (err) {
                 customAlert('Network error occurred while purging logs.', 'Connection Error', 'error');
@@ -2697,10 +2702,10 @@ console.log(data.choices[0].message.content);`;
                 });
                 const data = await res.json();
                 if (res.ok && data.success) {
-                    await customAlert(data.message || 'Account permanently deleted.', 'Account Deleted', 'success');
+                    await customAlert(escapeHtml(data.message || 'Account permanently deleted.'), 'Account Deleted', 'success');
                     window.location.href = data.redirect_url || '/';
                 } else {
-                    customAlert(data.error || 'Failed to delete developer account.', 'Account Deletion Error', 'error');
+                    customAlert(escapeHtml(data.error || 'Failed to delete developer account.'), 'Account Deletion Error', 'error');
                 }
             } catch (err) {
                 customAlert('Network error occurred during account deletion.', 'Connection Error', 'error');

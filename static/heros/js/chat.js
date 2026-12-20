@@ -558,7 +558,7 @@ async function handleSignup() {
   const email    = $('signupEmail')?.value.trim();
   const password = $('signupPassword')?.value;
   if (!name || !email || !password) { showNotification('Please fill in all fields', 'error'); return; }
-  if (password.length < 6) { showNotification('Password must be at least 6 characters', 'error'); return; }
+  if (password.length < 8) { showNotification('Password must be at least 8 characters', 'error'); return; }
   try {
     const res  = await fetch('/api/auth/signup', {
       method: 'POST', 
@@ -1618,7 +1618,7 @@ function _restoreLinks(text) {
   return text.replace(/\x00LINK:([^\x00\x01]+)\x01([^\x00]+)\x00/g, (_, href, display) => {
     let safeHref = href;
     try {
-      new URL(safeHref);
+      if (!/^https?:$/.test(new URL(safeHref).protocol)) return display;     // never javascript:
     } catch (_) {
       return display;
     }
@@ -3573,7 +3573,7 @@ function showWebEvidenceModal(btn) {
 
     if (title || url || content) {
       const safeTitle = escHtml(title || 'Search Result');
-      const safeUrl = escHtml(url);
+      const safeUrl = /^https?:\/\//i.test(url.trim()) ? escHtml(url.trim()) : '';     // a found page may say "URL: javascript:…"
 
       // Auto-linkify URLs inside the content text too
       let safeContent = escHtml(content.trim());

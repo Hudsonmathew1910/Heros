@@ -9,7 +9,7 @@
   <meta name="csrf-token" content="{{ csrf_token }}" />
   <link rel="stylesheet" href="{% static 'heros/css/infinsight.css' %}" />
   <link rel="stylesheet" href="{% static 'heros/css/settings.css' %}" />
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js" integrity="sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE" crossorigin="anonymous"></script>
 {% endblock %}
 
 {# ───────────────────────── Sidebar ───────────────────────── #}
@@ -198,7 +198,7 @@
         <div class="modal-field">
           <label class="modal-label" for="signupPassword">Password</label>
           <div class="modal-input-wrap">
-            <input class="modal-input" type="password" id="signupPassword" placeholder="Min 6 chars, 1 uppercase, 1 number" autocomplete="new-password" />
+            <input class="modal-input" type="password" id="signupPassword" placeholder="Min 8 chars, 1 uppercase, 1 number" autocomplete="new-password" />
             <button class="modal-eye-btn" type="button" onclick="togglePwd('signupPassword', this)" tabindex="-1" aria-label="Show password"><i class="fa-regular fa-eye"></i></button>
           </div>
           <div class="modal-error" id="signupPassErr"></div>

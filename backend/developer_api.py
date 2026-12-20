@@ -1,29 +1,36 @@
 from django.http import JsonResponse, StreamingHttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.utils import timezone
+from django_ratelimit.core import is_ratelimited
 import hashlib
 import json
+import logging
 import time
 from backend import trace
 from backend.models import DeveloperApiKey, Api, Setting
 from backend.encryption import decrypt_api_key
 from backend.hero_model import Baymax
+from backend.views import _guest_ip_key
 from infinsight.Llm import generate_analyst_response
 from backend.usage_tracker import log_api_request, log_activity, estimate_token_count
 
+logger = logging.getLogger("hero_ai.views")
+
 
 def _error_response(message, status_code=400, user=None, dev_key=None, request=None, model="baymax-4.5", latency_ms=0, endpoint="/api/v1/chat/completions", error_type=None, error_code=None):
-    log_api_request(
-        user=user,
-        developer_key=dev_key,
-        endpoint=endpoint,
-        request_source="developer_api",
-        model_used=model,
-        status_code=status_code,
-        error_message=message,
-        latency_ms=latency_ms,
-        request=request
-    )
+    # Calls without a valid key cost nothing, so only the first ones are saved: they could fill the database
+    if user or not is_ratelimited(request, group="api_without_key", key=_guest_ip_key, rate="20/m", increment=True):
+        log_api_request(
+            user=user,
+            developer_key=dev_key,
+            endpoint=endpoint,
+            request_source="developer_api",
+            model_used=model,
+            status_code=status_code,
+            error_message=message,
+            latency_ms=latency_ms,
+            request=request
+        )
     if status_code == 429 and user:
         log_activity(
             user=user,
@@ -79,6 +86,10 @@ def authenticate_developer_key(request, required_scope="full", endpoint="/api/v1
         dev_key = DeveloperApiKey.objects.get(key=hashed_key)
     except DeveloperApiKey.DoesNotExist:
         err = _error_response("Invalid API key provided.", status_code=401, request=request, endpoint=endpoint, error_code="invalid_api_key")
+        return None, None, err
+
+    if dev_key.user.is_banned:
+        err = _error_response("This account has been suspended.", status_code=403, user=dev_key.user, dev_key=dev_key, request=request, endpoint=endpoint, error_code="account_suspended")
         return None, None, err
 
     # Check key active status (Paused/Disabled key check)
@@ -255,7 +266,8 @@ def developer_chat_completions(request):
                     print(f"TTS Error: {e}")
         except Exception as e:
             latency_ms = int((time.time() - t0) * 1000)
-            return _error_response(f"Baymax error: {str(e)}", 500, user=user, dev_key=dev_key, request=request, model=model, latency_ms=latency_ms)
+            logger.error("Developer API: %s", e, exc_info=True)
+            return _error_response("Baymax could not answer. Please try again later.", 500, user=user, dev_key=dev_key, request=request, model=model, latency_ms=latency_ms)
             
     elif model == "infinsight":
         if not gemini_key:
@@ -270,7 +282,8 @@ def developer_chat_completions(request):
             )
         except Exception as e:
             latency_ms = int((time.time() - t0) * 1000)
-            return _error_response(f"Infinsight error: {str(e)}", 500, user=user, dev_key=dev_key, request=request, model=model, latency_ms=latency_ms)
+            logger.error("Developer API: %s", e, exc_info=True)
+            return _error_response("Infinsight could not answer. Please try again later.", 500, user=user, dev_key=dev_key, request=request, model=model, latency_ms=latency_ms)
     else:
         latency_ms = int((time.time() - t0) * 1000)
         return _error_response(f"Unsupported model: {model}. Supported models are 'baymax-4.5' and 'infinsight'", 400, user=user, dev_key=dev_key, request=request, model=model, latency_ms=latency_ms)

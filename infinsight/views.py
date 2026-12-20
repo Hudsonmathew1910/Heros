@@ -22,7 +22,9 @@ from django_ratelimit.decorators import ratelimit
 from django.views.decorators.csrf import csrf_exempt
 
 from backend import memory, skill_files, trace
-from backend.models import User, Api
+from backend.accounts import cookie_user
+from backend.file_safety import content_problem
+from backend.models import Api
 from backend.encryption import decrypt_api_key
 from backend.utils import clean_title, safe_error_response
 from backend.usage_tracker import (
@@ -80,14 +82,10 @@ def user_or_guest_json(f):
     """
     @wraps(f)
     def wrapper(request, *args, **kwargs):
-        request.user_obj = None
-        uid = request.session.get("user_id")
-        if uid:
-            try:
-                request.user_obj = User.objects.get(user_id=uid)
-            except User.DoesNotExist:
-                request.session.flush()
-                return JsonResponse({"status": "fail", "message": "Session invalid"}, status=401)
+        had_login = bool(request.session.get("user_id"))
+        request.user_obj = cookie_user(request)
+        if had_login and not request.user_obj:
+            return JsonResponse({"status": "fail", "message": "Session invalid"}, status=401)
         request.guest_id = get_guest_id(request)
         if request.user_obj:
             G.claim_guest_data(request.user_obj, request.guest_id)
@@ -143,6 +141,10 @@ def _validate_file(uploaded_file, max_mb=MAX_FILE_SIZE_MB):
         raise ValueError(f"Unsupported file type '.{ext}'. Allowed: CSV, Excel, PDF.")
     if uploaded_file.size > max_mb * 1024 * 1024:
         raise ValueError(f"File too large ({uploaded_file.size // (1024*1024)}MB). Max is {max_mb}MB.")
+    problem = content_problem(ext, uploaded_file.read())
+    uploaded_file.seek(0)
+    if problem:
+        raise ValueError(problem)
     return ext, EXT_TO_TYPE[ext]
 
 
@@ -156,15 +158,8 @@ def _ip_key(group, request):
 
 def infinsight_page(request):
     """Render the Infinsight HTML page."""
-    username = None
-    user_id = request.session.get("user_id")
-    if user_id:
-        try:
-            user = User.objects.get(user_id=user_id)
-            username = user.name
-        except Exception:
-            pass
-    return render(request, "infinsight.html", {"username": username})
+    user = cookie_user(request)
+    return render(request, "infinsight.html", {"username": user.name if user else None})
 
 
 def infinsight_session_page(request, session_id):

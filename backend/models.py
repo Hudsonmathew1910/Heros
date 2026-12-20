@@ -25,6 +25,7 @@ class User(models.Model):
     password_hash = models.CharField(max_length=255)
     google_id = models.CharField(max_length=255, null=True, blank=True, unique=True)
     is_superuser = models.BooleanField(default=False)
+    is_banned = models.BooleanField(default=False)          # no login, no API; set in the admin (see accounts.py)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

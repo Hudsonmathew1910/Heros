@@ -12,7 +12,7 @@ from datetime import timedelta
 
 from .models import User, Setting, ApiUsageTracking, BroadcastMessage
 
-from django.utils.html import urlize, linebreaks
+from django.utils.html import escape, urlize, linebreaks
 
 logger = logging.getLogger('hero_ai.views')
 
@@ -22,6 +22,7 @@ def render_email_html(subject, body_text):
     Automatically turns plain text URLs (e.g. https://...) into clickable HTML links.
     """
     formatted_content = linebreaks(urlize(body_text, autoescape=True))
+    subject = escape(subject)
     
     html = f"""<!DOCTYPE html>
 <html>
@@ -106,7 +107,6 @@ def send_broadcast(subject, message_body, audience='product_updates', sender=Non
                 sent_count += 1
         except Exception as e:
             logger.error(f"Error sending broadcast emails: {e}")
-            print(f"[EMAIL ERROR] Failed to send email to {recipient_emails}: {e}")
             raise e
 
     # Record history

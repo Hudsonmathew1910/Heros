@@ -5,13 +5,12 @@ whitenoise[brotli]>=6.6.0
 
 # Database & Environment
 psycopg2-binary>=2.9
-python-dotenv>=1.0
+python-dotenv>=1.2.2
 cryptography>=42.0
-requests>=2.31.0
+requests>=2.33.0
 
 # AI & LLM (Minimal Google Stack)
 google-genai>=0.1.0
-google-api-core>=2.11.0
 pinecone>=3.0.0
 huggingface-hub>=0.20.0
 
@@ -23,7 +22,7 @@ asteval>=0.9.31
 openpyxl>=3.1.0
 
 # File Parsing
-pypdf>=4.0.0
+pypdf>=6.21.4
 pdfplumber>=0.11.0
 python-docx>=1.1.0
 
@@ -33,9 +32,8 @@ fpdf2>=2.8.0
 uharfbuzz>=0.50.0
 
 # Project Utilities
-django-jazzmin>=3.0.0
+django-jazzmin>=3.0.0,<4
 django-ratelimit>=4.0.0
-django-cryptography>=1.1
 django-cors-headers>=4.3.1
 
 # Web search
@@ -47,9 +45,13 @@ lxml>=4.9.0
 
 # Zuno App dependencies
 groq>=0.9.0
-pywhatkit>=5.4.0
 ytmusicapi>=1.5.4
 
 # Text to Speech
 edge-tts>=7.4.2
 gTTS>=2.5.0
+
+# Used by the packages above. Older versions have known security holes.
+urllib3>=2.8.0
+soupsieve>=4.0.0
+sqlparse>=0.6.0

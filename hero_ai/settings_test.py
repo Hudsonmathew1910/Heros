@@ -37,3 +37,5 @@ PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 GITHUB_CLIENT_ID = "test-client"
 GITHUB_CLIENT_SECRET = "test-secret"
 GITHUB_APP_SLUG = ""
+# The tests empty the default cache before each test, and the counters of the rate limits must start again too.
+RATELIMIT_USE_CACHE = "default"

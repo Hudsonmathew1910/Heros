@@ -18,6 +18,8 @@ import time
 import requests
 from django.core.cache import cache
 
+from backend.mcp_client import PublicAdapter
+
 logger = logging.getLogger("hero_ai.web_search")
 
 SEARCH_SECONDS = 10
@@ -26,10 +28,36 @@ ENOUGH_SECONDS = 5          # after this, do not wait for the others when DuckDu
 
 # ── DuckDuckGo ────────────────────────────────────────────────────────────────
 
+_PAGE_BYTES = 3 * 1024 * 1024
+_PAGE_SECONDS = 8
+
+
+def _download(url: str) -> bytes:
+    """
+    A web page. Anyone can own a page that the search finds, and it may redirect to an address inside our own
+    network, so only public addresses are read, and not more than a page needs.
+    """
+    with requests.Session() as http:
+        http.trust_env = False
+        http.max_redirects = 5
+        http.mount("https://", PublicAdapter())
+        http.mount("http://", PublicAdapter())
+        with http.get(url, stream=True, timeout=(4, _PAGE_SECONDS), headers={
+                "User-Agent": "Mozilla/5.0 (compatible; HerosAI/1.0)", "Accept": "text/html,*/*;q=0.5"}) as response:
+            if response.status_code != 200:
+                return b""
+            page, deadline = b"", time.monotonic() + _PAGE_SECONDS
+            for chunk in response.iter_content(65536):
+                page += chunk
+                if len(page) > _PAGE_BYTES or time.monotonic() > deadline:
+                    return b""
+            return page
+
+
 def _scrape_page(url: str) -> str:
     """Fetch and extract readable text from a URL, truncated to 3000 chars."""
     try:
-        downloaded = trafilatura.fetch_url(url)
+        downloaded = _download(url)
         if not downloaded:
             return ""
         text = trafilatura.extract(downloaded, include_links=False, include_images=False)
@@ -141,7 +169,7 @@ def _search_serpstack(query: str, max_results: int = 5) -> list[dict]:
             })
         return results
     except Exception as e:
-        logger.error(f"[web_search] Serpstack error: {e}")
+        logger.error(f"[web_search] Serpstack error: {type(e).__name__}")       # the message holds the address with our key
         return None
 
 
