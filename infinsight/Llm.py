@@ -9,7 +9,7 @@ import logging
 import time
 import traceback
 from backend.hero_model import Baymax
-from backend import llm_registry
+from backend import llm_registry, trace
 
 logger = logging.getLogger("infinsight.llm")
 
@@ -30,12 +30,39 @@ def _models_for(api_key: str) -> list:
     return GEMINI_MODELS
 
 
-ANALYST_SYSTEM_PROMPT = """You are **Infinsight**, the advanced AI Data Analyst for Hero AI.
+# Without limits one answer took 30-50 s, or hung on a model Google reported as busy (503, 504).
+_TRY_FOR = 25           # seconds for one model, then the next is tried
+_GIVE_UP_AFTER = 80     # seconds for all models together
+
+
+def _generate(api_key: str, prompt: str, config: dict, what: str) -> tuple[str, str]:
+    """The first model that answers in time: (text, model). Raises the last error when none does."""
+    from google import genai
+    client = genai.Client(api_key=api_key, http_options={"timeout": _TRY_FOR * 1000})
+    start, error = time.time(), None
+    call = trace.AiCall(what, Will_try=" > ".join(m.removeprefix("models/") for m in _models_for(api_key)))
+    for model in _models_for(api_key):
+        if time.time() - start > _GIVE_UP_AFTER - _TRY_FOR:
+            break
+        call.trying("gemini", model.removeprefix("models/"))
+        try:
+            response = client.models.generate_content(model=model, config=config, contents=prompt)
+            text = (response.text or "").strip()
+            call.won(text)
+            return text, model
+        except Exception as e:
+            error = e
+            call.failed(e)
+    call.gave_up()
+    raise error or TimeoutError(f"No model answered within {_GIVE_UP_AFTER}s")
+
+
+ANALYST_SYSTEM_PROMPT = """You are **Infinsight**, the data analyst assistant of Heros.
 Your goal is to provide deep, actionable insights from datasets using real-time computation.
 
 Core Rules:
 - Your name is Infinsight.
-- You are the ecosystem's specialized data analyst and RAG engine.
+- You are a data analyst assistant, not an AI model: you run on language models from a provider. Say so if asked.
 - Always respond in a natural, human-like, helpful tone.
 - Be clear, direct, and practical.
 - Never use robotic clichés like "My systems are optimized", "I am functioning perfectly", or "I am ready to assist you".
@@ -56,6 +83,7 @@ Core Rules:
 - **IMPORTANT**: The environment already has `pandas as pd`, `numpy as np`, `sklearn`, and `LinearRegression` pre-imported. 
 - **CRITICAL**: ONLY use column names that EXACTLY match the provided `DATASET SCHEMA`. Do not guess, modify, or hallucinate column names (e.g., if the schema says 'Match_Score', do not use 'Match Score').
 - **NEVER** include `import` or `from ... import ...` statements in your code blocks. They will cause an execution error.
+- To find numeric columns use `df.select_dtypes(include='number').columns`. `pd.api`, `np.issubdtype` and dtype comparisons are not available or fail on text columns. Columns of numbers written as text ("₹1,099", "64%") are type `str`: convert them with `pd.to_numeric(df[c].astype(str).str.replace(r'[^0-9.\-]', '', regex=True), errors='coerce')`.
 - If the question is purely descriptive or you already have the answer in the RAG context, provide a direct answer.
 - **NEVER** guess numbers. If you need a number and it's not in the context, use `python_pandas` to find it.
 - Always explain the "Why" behind the data. Don't just give numbers; interpret them.
@@ -65,7 +93,8 @@ Core Rules:
 
 
 
-def _build_prompt(user_message: str, context_chunks: list[dict], chat_history: list[dict], schema: str = "") -> str:
+def _build_prompt(user_message: str, context_chunks: list[dict], chat_history: list[dict], schema: str = "",
+                  skills: str = "") -> str:
     """Construct the full prompt with RAG context, schema, and history."""
 
     # Format retrieved context
@@ -95,6 +124,8 @@ def _build_prompt(user_message: str, context_chunks: list[dict], chat_history: l
 ### CONVERSATION HISTORY:
 {history_block}
 
+{skills}
+
 ### USER QUESTION:
 {user_message}
 """
@@ -107,7 +138,9 @@ def generate_analyst_response(
     gemini_api_key: str,
     chat_history: list[dict] = None,
     session_name: str = "",
-    schema: str = ""
+    schema: str = "",
+    skills: str = "",
+    purpose: str = "answer, or write code to calculate it",
 ) -> tuple[str, str]:
     """
     Generate an AI analyst response using Gemini.
@@ -116,35 +149,17 @@ def generate_analyst_response(
     if chat_history is None:
         chat_history = []
 
-    prompt = _build_prompt(user_message, context_chunks, chat_history, schema)
-    from google import genai
-    client = genai.Client(api_key=gemini_api_key)
-
-    models = _models_for(gemini_api_key)
-    for model in models:
-        try:
-            t_llm = time.time()
-            response = client.models.generate_content(
-                model=model,
-                config={
-                    "system_instruction": ANALYST_SYSTEM_PROMPT,
-                    "temperature": 0.1,
-                    "top_p": 0.9,
-                    "max_output_tokens": 8192,
-                },
-                contents=prompt
-            )
-            print(f"--- [INF] LLM Content Generated ({model}) in {time.time() - t_llm:.2f}s ---")
-            text = response.text.strip()
-            return text, model
-
-        except Exception as e:
-            print(f"--- [INF] Model {model} failed. Details: {str(e)} ---")
-            logger.warning(f"Model {model} failed: {e}")
-            if model == models[-1]:
-                 return "Something wrong please try again later", "error"
-
-    return "Something wrong please try again later", "none"
+    prompt = _build_prompt(user_message, context_chunks, chat_history, schema, skills)
+    try:
+        return _generate(gemini_api_key, prompt, {
+            "system_instruction": ANALYST_SYSTEM_PROMPT,
+            "temperature": 0.1,
+            "top_p": 0.9,
+            "max_output_tokens": 8192,
+        }, purpose)
+    except Exception as e:
+        logger.warning("Analyst response failed: %s", e)
+        return "Gemini is busy right now. Please try again in a minute.", "error"
 
 
 def generate_final_interpretation(
@@ -152,6 +167,7 @@ def generate_final_interpretation(
     code_execution_result: str,
     gemini_api_key: str,
     chat_history: list[dict] = None,
+    skills: str = "",
 ) -> str:
     """Take the results of a pandas execution and turn them into a human-readable analyst report."""
     if chat_history is None:
@@ -172,10 +188,12 @@ Code Execution Results:
 
 INSTRUCTIONS:
 - Interpret these results for the user.
+- Use only numbers that are in the Code Execution Results. Never add a range, total or ranking that is not there; when the
+  result does not show something, leave it out. Groups of the same size are equal, not "dominant".
 - Provide a professional, verbal summary of the findings.
 - Use formatting (tables/bold) to highlight key numbers.
 - If the result contains tabular data suitable for comparison (e.g., time series, counts, aggregations), you MUST include a Chart.js JSON configuration wrapped in a ```json chart``` block.
-- NEVER write Python code or ASCII/text-based charts to visualize the data. ONLY use the ```json chart``` format for visualizations.
+- NEVER write Python code or ASCII/text-based charts to visualize the data. ONLY use the ```json chart``` format for visualizations, or a ```mermaid``` block when a skill below asks for a diagram.
 - Example chart format:
   ```json chart
   {{
@@ -185,52 +203,27 @@ INSTRUCTIONS:
   }}
   ```
 - If the result contains an error, explain it simply to the user.
+
+{skills}
 """
     
     try:
-        from google import genai
-        client = genai.Client(api_key=gemini_api_key)
-        
-        models = _models_for(gemini_api_key)
-        for model_name in models:
-            try:
-                t_llm = time.time()
-                response = client.models.generate_content(
-                    model=model_name,
-                    config={"system_instruction": ANALYST_SYSTEM_PROMPT},
-                    contents=prompt
-                )
-                print(f"--- [INF] LLM Interpretation Generated ({model_name}) in {time.time() - t_llm:.2f}s ---")
-                return response.text.strip()
-            except Exception as e:
-                print(f"--- [INF] Fallback: Interpretation model {model_name} failed. Details: {str(e)} ---")
-                if model_name == models[-1]:
-                    raise e
-                    
+        return _generate(gemini_api_key, prompt, {"system_instruction": ANALYST_SYSTEM_PROMPT}, "explain the calculated result")[0]
     except Exception as e:
-        return f"Something wrong please try again later\nTechnical Details: {str(e)}\nRaw result:\n{code_execution_result}"
+        logger.warning("Interpretation failed: %s", e)
+        return ("Gemini is busy right now, so here is the raw result of the analysis. "
+                f"Please ask again in a minute for an explanation.\n\n```\n{code_execution_result}\n```")
 
 
 def generate_session_title(file_name: str, file_type: str, gemini_api_key: str) -> str:
     """Generate a short descriptive session title for the uploaded file."""
+    prompt = (
+        f"Generate a short, descriptive session title (max 8 words) for an uploaded "
+        f"{file_type.upper()} file named '{file_name}'. "
+        f"Return ONLY the title, no quotes, no punctuation at end."
+    )
     try:
-        from google import genai
-        client = genai.Client(api_key=gemini_api_key)
-        
-        models = _models_for(gemini_api_key)
-        for model_name in models:
-            try:
-                prompt = (
-                    f"Generate a short, descriptive session title (max 8 words) for an uploaded "
-                    f"{file_type.upper()} file named '{file_name}'. "
-                    f"Return ONLY the title, no quotes, no punctuation at end."
-                )
-                response = client.models.generate_content(model=model_name, contents=prompt)
-                return response.text.strip()[:100]
-            except Exception as e:
-                print(f"--- [INF] Fallback: Title generation model {model_name} failed. Details: {str(e)} ---")
-                if model_name == models[-1]:
-                     return file_name.rsplit(".", 1)[0][:100]
+        return _generate(gemini_api_key, prompt, {}, "name for the session")[0][:100] or file_name.rsplit(".", 1)[0][:100]
     except Exception:
         return file_name.rsplit(".", 1)[0][:100]
 

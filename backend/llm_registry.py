@@ -50,6 +50,24 @@ def baymax_models() -> dict:
     })
 
 
+def embedding_model() -> str:
+    """The Gemini model that turns memories into vectors. Not in iter_models: the weekly robot only knows chat models."""
+    return _load()["embeddings"]["gemini"]
+
+
+def own_server(name: str) -> dict | None:
+    """
+    {"url", "key", "model"} of a model Heros hosts itself, or None while its address is not set.
+    "halo_v22" reads HALO_V22_URL and HALO_V22_KEY. Not in iter_models: no provider serves these.
+    """
+    url = os.getenv(f"{name.upper()}_URL", "").strip("'\" ").rstrip("/")
+    if not url:
+        return None
+    if not url.endswith("/chat/completions"):
+        url += "/chat/completions" if url.endswith("/v1") else "/v1/chat/completions"
+    return {"url": url, "key": os.getenv(f"{name.upper()}_KEY", "").strip("'\" "), "model": _load()["own_server"][name]}
+
+
 def developer_mode_models() -> dict:
     """Model lists shown in the chat page's Developer mode picker."""
     return {

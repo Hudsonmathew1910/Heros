@@ -32,10 +32,14 @@ ENCRYPTION_KEY = os.getenv('ENCRYPTION_KEY', '').encode()
 # Pinecone settings (add to .env too)
 PINECONE_API_KEY = os.getenv('PINECONE_API_KEY', '')
 PINECONE_INDEX_NAME = os.getenv('PINECONE_INDEX_NAME', 'infinsight')
+PINECONE_INDEX_HOST = os.getenv('PINECONE_INDEX_HOST', '')    # optional: skips the address lookup at api.pinecone.io
  
 # Media files (for user uploads)
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+
+# Lets users add MCP servers on http:// and private addresses. Only for your own computer, never on a public site.
+MCP_ALLOW_LOCAL = os.getenv('MCP_ALLOW_LOCAL', 'False').lower() == 'true'
  
 # File upload size (already present — just ensure it's 10MB+)
 DATA_UPLOAD_MAX_MEMORY_SIZE = 20971520   # 20MB
@@ -246,9 +250,6 @@ def WHITENOISE_IMMUTABLE_FILE_TEST(path, url):
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-DATA_UPLOAD_MAX_MEMORY_SIZE = 10485760  # 10MB
-FILE_UPLOAD_MAX_MEMORY_SIZE = 10485760  # 10MB
-
 CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
@@ -260,7 +261,7 @@ CACHES = {
 # ─────────────────────────────────────────────────────────────────────────────
 # Add this LOGGING block to your Django settings.py
 #
-# Loggers used by Hero AI:
+# Loggers used by Heros:
 #   hero_ai.views   — all view-layer events (auth, chat_api, history, etc.)
 #   hero_ai.baymax  — all Baymax AI-model events (API calls, errors, etc.)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -293,6 +294,7 @@ LOGGING = {
             "format": "{levelname} {message}",
             "style":  "{",
         },
+        "plain": {"format": "{message}", "style": "{"},
     },
 
     # ── Handlers ─────────────────────────────────────────────────────────────
@@ -302,6 +304,7 @@ LOGGING = {
             "class":     "logging.StreamHandler",
             "formatter": "verbose",
         },
+        "console_plain": {"class": "logging.StreamHandler", "formatter": "plain"},
         "file": {
             "class":     FILE_HANDLER_CLASS,
             "filename":  BASE_DIR / "logs" / "hero_ai.log",
@@ -313,25 +316,37 @@ LOGGING = {
 
     # ── Loggers ───────────────────────────────────────────────────────────────
     "loggers": {
-        # Hero AI view layer
+        # Every step from a message to its reply (backend/trace.py)
+        "hero_ai.trace": {
+            "handlers":  ["console_plain", "file"],
+            "level":     "INFO",
+            "propagate": False,
+        },
+        # How long each request took (hero_ai/middleware.py): only in the file
+        "hero_ai.metrics": {
+            "handlers":  ["file"],
+            "level":     "INFO",
+            "propagate": False,
+        },
+        # Heros view layer
         "hero_ai.views": {
             "handlers":  ["console", "file"],
             "level":     "DEBUG",   # change to INFO in production
             "propagate": False,
         },
-        # Hero AI Baymax model layer
+        # Heros Baymax model layer
         "hero_ai.baymax": {
             "handlers":  ["console", "file"],
             "level":     "DEBUG",
             "propagate": False,
         },
-        # Hero AI query rewriter logger
+        # Heros query rewriter logger
         "hero_ai.query_rewriter": {
             "handlers":  ["console", "file"],
             "level":     "DEBUG",
             "propagate": False,
         },
-        # Hero AI web search logger
+        # Heros web search logger
         "hero_ai.web_search": {
             "handlers":  ["console", "file"],
             "level":     "DEBUG",
@@ -367,11 +382,11 @@ DEFAULT_FROM_EMAIL = EMAIL_HOST_USER or 'noreply@heros.ai'
 
 # Jazzmin Admin UI Settings
 JAZZMIN_SETTINGS = {
-    "site_title": "Heros AI Admin",
-    "site_header": "Heros AI",
+    "site_title": "Heros Admin",
+    "site_header": "Heros",
     "site_brand": "Heros Dashboard",
-    "welcome_sign": "Welcome to the Heros AI Admin Portal",
-    "copyright": "Heros AI Ltd",
+    "welcome_sign": "Welcome to the Heros Admin Portal",
+    "copyright": "Heros",
     "search_model": ["backend.User", "backend.DeveloperApiKey", "infinsight.InfinsightModel"],
     "topmenu_links": [
         {"name": "Home", "url": "admin:index", "permissions": ["auth.view_user"]},
@@ -444,7 +459,7 @@ JAZZMIN_UI_TWEAKS = {
 # CORS (Cross-Origin Resource Sharing) Configuration
 # --------------------------------------------------------------------------
 # Allows browser frontend clients (e.g. your portfolio, user websites) to call
-# Hero AI API endpoints (/api/v1/ and /api/) without getting blocked by CORS.
+# Heros API endpoints (/api/v1/ and /api/) without getting blocked by CORS.
 CORS_ALLOW_ALL_ORIGINS = True
 # Only the API is meant to be called from other sites. Pages such as /codebmax/ and
 # /infinsight/ never get cross-origin access. Credentials aren't allowed cross-origin.

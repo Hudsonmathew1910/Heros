@@ -2,11 +2,12 @@
 {% load static %}
 
 {% block title %}Heros{% endblock %}
-{% block body_class %}page-chat{% endblock %}
+{% block body_class %}page-chat session-loading{% endblock %}
 
 {% block app_head %}
   <meta name="csrf-token" content="{{ csrf_token }}" />
   <link rel="stylesheet" href="{% static 'heros/css/chat.css' %}" />
+  <link rel="stylesheet" href="{% static 'heros/css/settings.css' %}" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" onload="window._katexReady = true;"></script>
@@ -24,16 +25,24 @@
 {% block sidebar_features %}{% include "partials/sidebar_features.html" with active="chat" %}{% endblock %}
 
 {% block sidebar_list %}
+  <div class="history-search authed-only">
+    <i class="fa-solid fa-magnifying-glass"></i>
+    <input type="search" id="historySearch" placeholder="Search chats" aria-label="Search chats" autocomplete="off"
+           oninput="filterChatHistory()" onkeydown="if(event.key==='Escape'){this.value='';filterChatHistory();this.blur()}" />
+    <kbd>Ctrl K</kbd>
+  </div>
   <div class="sb-section-label">Recents</div>
   <div class="history-scroll">
-    <div id="historyList">
-      <div class="history-item active"><i class="fa-regular fa-message"></i><span class="history-preview">Welcome chat</span></div>
-    </div>
+    <div id="historyList" data-skeleton="list"></div>
   </div>
 {% endblock %}
 
 {% block sidebar_footer %}
   {% csrf_token %}
+  <div class="sb-foot-links guest-only">
+    <a href="{% url 'platform' %}" class="sb-item" data-tip="Platform" data-tip-pos="right"><i class="fa-solid fa-terminal"></i><span class="sb-label">Platform</span><span class="sb-meta">Sign in</span></a>
+    <a href="{% url 'landing' %}" class="sb-item" data-tip="Discover Heros" data-tip-pos="right"><i class="fa-regular fa-compass"></i><span class="sb-label">Discover Heros</span></a>
+  </div>
   <div class="sidebar-user-panel">
     <div class="menu user-dropdown" id="userDropdown" data-autoclose>
       <div class="menu-label" id="userMenuEmail">Account</div>
@@ -46,6 +55,8 @@
       <div class="menu-sep user-menu-divider"></div>
       <button type="button" class="menu-item user-menu-item danger" onclick="handleLogout()"><i class="fa-solid fa-right-from-bracket"></i>Log out</button>
     </div>
+
+    <div class="session-skeleton" data-skeleton="user"></div>
 
     <div class="user-info-row guest-row" id="userInfoRowLoggedOut">
       <button type="button" class="btn btn-block" onclick="showAuthScreen()"><i class="fa-solid fa-right-to-bracket"></i><span class="account-text">Sign in</span></button>
@@ -77,13 +88,14 @@
 
       <div class="model-picker">
         <button type="button" class="model-picker-btn" id="modelPickerBtn" data-menu="modelMenu" aria-haspopup="true" aria-expanded="false">
-          <span class="mp-brand">Heros</span><span id="modelPickerName">Baymax 4.5</span><i class="fa-solid fa-chevron-down"></i>
+          <span id="modelPickerName">Baymax 4.5</span><i class="fa-solid fa-chevron-down"></i>
         </button>
         <div class="menu model-menu" id="modelMenu" data-autoclose></div>
         <div class="model-select-group">
-          <select class="inline-model-select sr-only" id="modelSelect" onchange="onModelChange()" aria-label="Model" tabindex="-1">
+          <select class="inline-model-select sr-only" id="modelSelect" onchange="onModelChange()" aria-label="Assistant" tabindex="-1">
             <option value="Baymax" selected>Baymax 4.5</option>
             <option value="Halo">Halo 3.6</option>
+            {% if halo_v22 %}<option value="Halo v2.2">Halo v2.2</option>{% endif %}
             <option value="ZORVIN">ZORVIN</option>
           </select>
         </div>
@@ -91,7 +103,16 @@
     </div>
 
     <div class="topbar-right">
-      <button type="button" class="icon-btn hdr-temp-btn" id="tempChatBtn" onclick="toggleTempChat()" data-tip="Temporary chat" aria-label="Temporary chat">
+      <div class="export-wrap">
+        <button type="button" class="icon-btn" data-menu="exportMenu" data-tip="Export chat" aria-label="Export chat" aria-haspopup="true" aria-expanded="false">
+          <i class="fa-solid fa-arrow-up-from-bracket"></i>
+        </button>
+        <div class="menu export-menu" id="exportMenu" data-autoclose>
+          <button type="button" class="menu-item" onclick="exportMarkdown()"><i class="fa-solid fa-file-lines"></i>Markdown (.md)</button>
+          <button type="button" class="menu-item" onclick="exportPdf()"><i class="fa-solid fa-file-pdf"></i>Save as PDF</button>
+        </div>
+      </div>
+      <button type="button" class="icon-btn hdr-temp-btn authed-only" id="tempChatBtn" onclick="toggleTempChat()" data-tip="Temporary chat" aria-label="Temporary chat">
         <i class="fa-solid fa-clock-rotate-left"></i>
       </button>
       <button type="button" class="icon-btn hdr-temp-btn" id="devSidebarToggleBtn" onclick="toggleDevSidebar()" data-tip="Developer tools" aria-label="Developer tools" style="display:none">
@@ -115,9 +136,10 @@
   <div class="chat-stage">
     <section class="welcome" id="welcomeScreen">
       <div class="welcome-inner">
-        <div class="intro-logo-wrap"><img src="{% static 'images/Hero_ai.png' %}" alt="Heros" class="intro-logo-img" /></div>
+        <div class="intro-logo-wrap"><img src="{% static 'images/heros-mascot.png' %}" alt="Heros" class="intro-logo-img" /></div>
         <h1 class="welcome-title" {% if username %}data-greeting="{{ username }}"{% else %}data-greeting=""{% endif %}>What can I help with?</h1>
-        <p class="welcome-sub">Powered by <strong>Baymax 4.5</strong> &amp; <strong>Halo 3.6</strong> — chat, code, search the web, read files and talk.</p>
+        <p class="welcome-sub guest-only">Heros is a free AI assistant. Ask <strong>Baymax 4.5</strong> anything, no account needed.</p>
+        <p class="welcome-sub authed-only">Powered by <strong>Baymax 4.5</strong> &amp; <strong>Halo 3.6</strong> — chat, code, search the web, read files and talk.</p>
       </div>
     </section>
 
@@ -132,6 +154,7 @@
 
       <div class="input-row-outer">
         <div class="input-box" id="inputBox">
+          <div class="tool-menu" id="toolMenu" role="listbox" aria-label="Skills and connectors"></div>
           <div class="attach-preview-row" id="attachPreviewRow"></div>
 
           <div class="input-row-1">
@@ -143,7 +166,7 @@
               </div>
               <textarea
                 id="chatInput"
-                placeholder="Message Heros…"
+                placeholder="Message Heros…  / for skills, @ for connectors"
                 rows="1"
                 onkeydown="handleKey(event)"
                 oninput="autoResize(this); toggleSendBtn();"
@@ -163,10 +186,13 @@
                   <i class="fa-solid fa-plus"></i>
                 </button>
                 <div class="menu plus-menu" id="plusMenu">
-                  <button type="button" class="menu-item authed-only" onclick="triggerAttach()"><i class="fa-solid fa-paperclip"></i>Add files <span class="menu-hint">PDF, DOC, TXT</span></button>
-                  <div class="menu-sep authed-only"></div>
-                  <button type="button" class="menu-item authed-only" onclick="setMode('websearch')"><i class="fa-solid fa-globe"></i>Search the web</button>
-                  <button type="button" class="menu-item authed-only" onclick="setModeCodingAndPrompt()"><i class="fa-solid fa-code"></i>Write code</button>
+                  <button type="button" class="menu-item" onclick="triggerAttach()"><i class="fa-solid fa-paperclip"></i>Add files <span class="menu-hint authed-only">PDF, DOC, TXT</span><span class="badge guest-only">Sign in</span></button>
+                  <div class="menu-sep"></div>
+                  <button type="button" class="menu-item" onclick="setMode('websearch')"><i class="fa-solid fa-globe"></i>Search the web <span class="badge guest-only">Sign in</span></button>
+                  <button type="button" class="menu-item" onclick="setModeCodingAndPrompt()"><i class="fa-solid fa-code"></i>Write code <span class="badge guest-only">Sign in</span></button>
+                  <div class="menu-sep"></div>
+                  <button type="button" class="menu-item" onclick="openToolsSettings('skills')"><i class="fa-solid fa-wand-magic-sparkles"></i>Skills <span class="menu-hint">/</span></button>
+                  <button type="button" class="menu-item" onclick="openToolsSettings('connectors')"><i class="fa-solid fa-plug"></i>Connectors <span class="menu-hint">@</span></button>
                   <div class="menu-sep"></div>
                   <button type="button" class="menu-item mute-btn" id="muteBtn" onclick="toggleMute()" title="AI voice muted — click to unmute">
                     <i class="fa-solid fa-volume-xmark" id="muteIcon"></i>Read replies aloud<span class="menu-hint mute-state" id="muteState">Off</span>
@@ -174,7 +200,7 @@
                   <button type="button" class="menu-item" onclick="closePlusMenu(); openVoiceMode();"><i class="fa-solid fa-circle-dot"></i>Voice mode (full screen)</button>
                 </div>
               </div>
-              <input type="file" id="fileInput" accept=".pdf,.doc,.docx,.txt" multiple onchange="handleFiles(this.files)" hidden />
+              <input type="file" id="fileInput" accept=".pdf,.doc,.docx,.txt,.skill" multiple onchange="handleFiles(this.files)" hidden />
 
               <button type="button" id="searchToggleBtn" class="tool-chip active guest-locked" onclick="toggleSearchMode()" data-tip="Web search" data-tip-pos="top">
                 <i class="fa-solid fa-globe"></i><span>Search</span>
@@ -212,6 +238,11 @@
         <button type="button" class="chip" onclick="fillSuggestion('Write a blog:')"><i class="fa-solid fa-pen-nib"></i> Write</button>
       </div>
 
+      <div class="guest-note guest-only">
+        <p><strong>As a guest:</strong> {% if guest_chat_limit %}{{ guest_chat_limit }}{% else %}a few{% endif %} free messages. Your chats are not saved.</p>
+        <p><strong>With a free account:</strong> saved chats, web search, files, code, Halo and Zuno, using your own AI key (Gemini has a free one).</p>
+      </div>
+
       <div class="input-hint">Heros can make mistakes. Verify important information.</div>
     </div>
   </div>
@@ -226,9 +257,9 @@
     <div class="auth-card">
       <button type="button" class="modal-close auth-skip" onclick="hideAuthScreen()" title="Skip for now" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
       <div class="auth-logo">
-        <img src="{% static 'images/Hero_ai.png' %}" alt="" class="brand-logo lg" />
+        <img src="{% static 'images/heros-mascot.png' %}" alt="" class="brand-logo lg" />
         <h2 class="auth-title">Welcome to Heros</h2>
-        <p class="auth-sub">Sign in to save chats, unlock Baymax and personalize your assistant.</p>
+        <p class="auth-sub" id="authSub">Sign in to save your chats and use web search, files, code and Halo.</p>
       </div>
 
       <div class="auth-tabs" role="tablist">
@@ -248,6 +279,10 @@
           <input class="auth-input" type="password" id="loginPassword" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter')handleLogin()" />
         </div>
         <button type="button" class="btn btn-lg btn-block auth-btn" onclick="handleLogin()">Sign in <i class="fa-solid fa-arrow-right"></i></button>
+        <details class="auth-forgot">
+          <summary>Forgot password?</summary>
+          <p>If your email is a Google account, choose <strong>Continue with Google</strong>. It opens the same Heros account. Otherwise write to <a href="mailto:huddy1910@gmail.com">huddy1910@gmail.com</a>.</p>
+        </details>
       </div>
 
       <div id="signupForm" class="auth-form" style="display:none">
@@ -280,6 +315,8 @@
         </div>
         <button type="button" class="btn btn-lg btn-block auth-btn" onclick="handleGoogleSetup()">Complete setup <i class="fa-solid fa-arrow-right"></i></button>
       </div>
+
+      <button type="button" class="link-btn auth-guest" onclick="hideAuthScreen()">Continue as guest</button>
 
       <div class="auth-footer">
         By continuing you agree to our <a href="{% url 'terms' %}" target="_blank">Terms of Service</a> and
@@ -372,11 +409,13 @@
         <div class="settings-nav-section-label">Settings</div>
         <button type="button" class="settings-nav-item active" id="snav-general" onclick="switchSettingsNav('general')"><i class="fa-solid fa-sliders"></i> General</button>
         <button type="button" class="settings-nav-item" id="snav-personalization" onclick="switchSettingsNav('personalization')"><i class="fa-regular fa-user"></i> Personalization</button>
-        <button type="button" class="settings-nav-item" id="snav-instructions" onclick="switchSettingsNav('instructions')"><i class="fa-solid fa-robot"></i> Custom Instructions</button>
+        <button type="button" class="settings-nav-item" id="snav-instructions" onclick="switchSettingsNav('instructions')"><img class="face-icon" src="{% static 'images/heros-face.png' %}" alt="" /> Custom Instructions</button>
+        <button type="button" class="settings-nav-item" id="snav-memory" onclick="switchSettingsNav('memory')"><i class="fa-solid fa-brain"></i> Memory</button>
         <button type="button" class="settings-nav-item" id="snav-developer" onclick="switchSettingsNav('developer')"><i class="fa-solid fa-code"></i> Developer</button>
         <div class="settings-nav-section-label">More</div>
         <button type="button" class="settings-nav-item" id="snav-account" onclick="switchSettingsNav('account')"><i class="fa-regular fa-id-card"></i> Account</button>
         <button type="button" class="settings-nav-item" id="snav-apikeys" onclick="switchSettingsNav('apikeys')"><i class="fa-solid fa-key"></i> API Keys</button>
+        <button type="button" class="settings-nav-item" id="snav-tools" onclick="switchSettingsNav('tools')"><i class="fa-solid fa-plug"></i> Skills &amp; Connectors</button>
         <button type="button" class="settings-nav-item" id="snav-apps" onclick="switchSettingsNav('apps')"><i class="fa-solid fa-layer-group"></i> Apps &amp; Tools</button>
         <button type="button" class="settings-nav-item" id="snav-privacy" onclick="switchSettingsNav('privacy')"><i class="fa-solid fa-shield-halved"></i> Privacy</button>
         <button type="button" class="settings-nav-item" id="snav-terms" onclick="switchSettingsNav('terms')"><i class="fa-solid fa-file-contract"></i> Terms &amp; Policies</button>
@@ -406,7 +445,7 @@
           <div class="modal-section">
             <div class="modal-section-label"><i class="fa-solid fa-comments"></i> Chat</div>
             <div class="toggle-row"><span class="toggle-label">Remember conversation history</span><button type="button" class="toggle" data-setting="rememberHistory" onclick="toggleSetting('rememberHistory')" aria-label="Remember conversation history"></button></div>
-            <div class="toggle-row"><div><span class="toggle-label">Enable developer model option</span><div class="toggle-sub">Adds “Developer Mode” to the model picker (signed-in users).</div></div><button type="button" class="toggle" data-setting="developerOption" onclick="toggleSetting('developerOption')" aria-label="Enable developer model option"></button></div>
+            <div class="toggle-row"><div><span class="toggle-label">Enable Developer Mode option</span><div class="toggle-sub">Adds “Developer Mode” to the assistant picker (signed-in users).</div></div><button type="button" class="toggle" data-setting="developerOption" onclick="toggleSetting('developerOption')" aria-label="Enable Developer Mode option"></button></div>
           </div>
         </section>
 
@@ -441,11 +480,58 @@
             <div class="field-hint">This context is sent with every conversation if enabled.</div>
           </div>
           <div class="field">
-            <label class="modal-section-label" for="instructionBehavior"><i class="fa-solid fa-robot"></i> How should Heros respond?</label>
+            <label class="modal-section-label" for="instructionBehavior"><img class="face-icon" src="{% static 'images/heros-face.png' %}" alt="" /> How should Heros respond?</label>
             <textarea class="modal-textarea" id="instructionBehavior" placeholder="e.g. Be friendly and encouraging…"></textarea>
             <div class="field-hint">These are your personal AI behavior rules.</div>
           </div>
           <div class="panel-actions"><button type="button" class="btn modal-save-btn" onclick="savePersonalization(this)"><i class="fa-solid fa-floppy-disk"></i> Save</button></div>
+        </section>
+
+        <!-- Memory -->
+        <section class="settings-panel" id="spanel-memory">
+          <h2 class="settings-panel-title">Memory</h2>
+          <p class="panel-lede">What Heros remembers about you in every chat. It learns from what you tell it, such as "My name is Sam" or "Remember that I like short answers". Say "forget" to remove something. Temporary chats are never remembered.</p>
+          <div class="authed-only">
+            <div class="toggle-row"><div><span class="toggle-label">Use and update memory</span><div class="toggle-sub">When this is off, Heros learns nothing new and does not use what is saved.</div></div><button type="button" class="toggle" id="memoryToggle" role="switch" onclick="toggleMemory()" aria-label="Use and update memory"></button></div>
+            <form id="memoryForm" class="memory-form">
+              <textarea class="modal-textarea" id="memoryText" required aria-label="New memory" placeholder="e.g. I am preparing for an exam in March"></textarea>
+              <button type="submit" class="btn btn-sm"><i class="fa-solid fa-plus"></i> Add</button>
+            </form>
+            <details class="mcp-add" id="memoryImport">
+              <summary><i class="fa-solid fa-file-import"></i> Import memories</summary>
+              <form id="memoryImportForm">
+                <p class="help-desc"><strong>1.</strong> Copy this prompt and send it to the other AI (ChatGPT, Claude, Gemini or any other).</p>
+                <pre class="step-result" id="memoryPrompt" tabindex="0">I am moving to another AI assistant. Write down everything you know about me, from your saved memories, my custom instructions and our past chats, so that I can import it there.
+
+Cover these, and leave out what you do not know:
+- Who I am: name, place, languages, studies or job
+- My projects, companies and goals, and where they stand now
+- My skills, with the level, and the tools I use
+- How I want you to answer: language, length, tone, format, and what to avoid
+- Likes, dislikes, limits such as budget, and important people or dates
+
+Rules:
+- Put everything in one code block, with nothing else in it.
+- One fact per line, without headings, numbers or bullets.
+- Each line is a short full statement that makes sense alone, such as "Lives in Chennai" or "Prefers short answers in simple English". Name the project or person instead of writing "it" or "they".
+- Only what I told you or what is clearly true. Do not guess. If something changed, give only the newest version.
+- Leave out passwords, API keys, bank or card numbers and ID numbers.
+- Do not shorten the list. If it does not fit in one answer, stop and tell me to write "continue".</pre>
+                <button type="button" class="btn btn-sm btn-outline" id="memoryPromptCopy"><i class="fa-regular fa-copy"></i> Copy prompt</button>
+                <p class="help-desc"><strong>2.</strong> Paste its answer here, one memory per line. A .txt, .md or .json file works too.</p>
+                <textarea class="modal-textarea" id="memoryImportText" required aria-label="Memories to import" placeholder="Lives in Chennai&#10;Studies computer science&#10;Prefers Python"></textarea>
+                <div class="memory-import-btns">
+                  <button type="submit" class="btn btn-sm">Import</button>
+                  <input type="file" id="memoryFile" accept=".txt,.md,.json" hidden />
+                  <button type="button" class="btn btn-sm btn-outline" onclick="document.getElementById('memoryFile').click()">Choose a file</button>
+                </div>
+              </form>
+            </details>
+            <div class="memory-head"><h3 class="tools-heading">Saved <span class="tool-handle" id="memoryCount"></span></h3>
+              <button type="button" class="btn btn-sm btn-ghost hidden" id="memoryClear">Delete all</button></div>
+            <input class="auth-input hidden" type="search" id="memorySearch" placeholder="Search" aria-label="Search memories" />
+          </div>
+          <div class="app-list" id="memoryList"></div>
         </section>
 
         <!-- Developer -->
@@ -458,10 +544,10 @@
             <div class="code-line">POST https://hero-s-ai.alwaysdata.net/api/v1/chat/completions</div>
           </div>
           <div class="info-card">
-            <div class="info-card-head"><span><i class="fa-solid fa-microchip"></i> Models &amp; Multimodal Endpoints</span></div>
+            <div class="info-card-head"><span><i class="fa-solid fa-microchip"></i> Assistants &amp; Multimodal Endpoints</span></div>
             <ul class="dot-list">
-              <li><strong>Baymax 4.5:</strong> High-speed reasoning with real-time web search retrieval grounding.</li>
-              <li><strong>Halo 2.0 / 3.6:</strong> Multimodal deep analytical thinking &amp; code generation.</li>
+              <li><strong>Baymax 4.5:</strong> AI assistant with high-speed reasoning with real-time web search retrieval grounding.</li>
+              <li><strong>Halo 2.0 / 3.6:</strong> AI assistant for multimodal deep analytical thinking &amp; code generation.</li>
               <li><strong>Speech Audio APIs:</strong> High-accuracy Whisper transcription (<code>/api/transcribe</code>) and TTS stream generation (<code>/api/tts</code>).</li>
               <li><strong>Project Sandboxing:</strong> Organize secret keys, isolate environments, and monitor usage metrics.</li>
             </ul>
@@ -500,7 +586,7 @@
             <div class="promo-text">
               <strong>Heros Platform API Key</strong>
               <span class="mono">sk-hero-...</span>
-              <p>Generate secret API keys from the developer console to access Heros AI endpoints, track usage tokens, and manage dedicated project workspaces.</p>
+              <p>Generate secret API keys from the developer console to access Heros endpoints, track usage tokens, and manage dedicated project workspaces.</p>
             </div>
             <a href="/platform/?tab=apikeys" class="btn btn-sm"><i class="fa-solid fa-key"></i> Get Heros API Key</a>
           </div>
@@ -522,7 +608,7 @@
           </div>
           <div class="field">
             <label class="modal-section-label" for="huggingfaceApiKey"><i class="fa-solid fa-face-smile"></i> Hugging Face API Key <span class="optional-badge">Optional</span></label>
-            <input class="auth-input key-input" type="text" id="huggingfaceApiKey" placeholder="Enter your Hugging Face API key (optional for Halo model)" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1password-ignore="true" data-form-type="other" name="hf_key_no_autofill" />
+            <input class="auth-input key-input" type="text" id="huggingfaceApiKey" placeholder="Enter your Hugging Face API key (optional for Halo)" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1password-ignore="true" data-form-type="other" name="hf_key_no_autofill" />
             <div class="field-hint"><i class="fa-solid fa-circle-info"></i> Get your Hugging Face token: <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">Hugging Face Settings</a></div>
           </div>
           <div class="api-info-box">
@@ -530,6 +616,43 @@
             <div><strong>Your API keys are stored securely</strong><br /><span>All keys are encrypted and stored on the server — never exposed to the browser.</span></div>
           </div>
           <div class="panel-actions"><button type="button" class="btn modal-save-btn" id="saveApiKeysBtn" onclick="saveApiKeys()"><i class="fa-solid fa-floppy-disk"></i> Save API Keys</button></div>
+        </section>
+
+        <!-- Skills & connectors -->
+        <section class="settings-panel" id="spanel-tools">
+          <h2 class="settings-panel-title">Skills &amp; Connectors</h2>
+          <div class="sub-tabs" role="tablist" aria-label="Skills and connectors">
+            <button type="button" role="tab" id="toolTab-skills" aria-controls="toolPane-skills" onclick="switchToolsTab('skills')">Skills</button>
+            <button type="button" role="tab" id="toolTab-connectors" aria-controls="toolPane-connectors" onclick="switchToolsTab('connectors')">Connectors</button>
+            <button type="button" role="tab" id="toolTab-mcp" aria-controls="toolPane-mcp" onclick="switchToolsTab('mcp')">MCP servers</button>
+          </div>
+          <div class="tool-pane" id="toolPane-skills" role="tabpanel" aria-labelledby="toolTab-skills">
+          <p class="panel-lede">Expert instructions for one kind of task. Heros picks one by itself when it fits, or type <b>/</b> anywhere in a message to choose. You can add Claude <b>.skill</b> files or a <b>SKILL.md</b>. Scripts inside a skill are not run.</p>
+          <div class="panel-actions tools-actions">
+            <input type="file" id="skillFile" accept=".skill,.zip,.md" hidden onchange="uploadSkill(this)" />
+            <button type="button" class="btn btn-sm authed-only" onclick="document.getElementById('skillFile').click()"><i class="fa-solid fa-plus"></i> Add a skill</button>
+          </div>
+          <div class="app-list" id="skillList"></div>
+          </div>
+          <div class="tool-pane" id="toolPane-connectors" role="tabpanel" aria-labelledby="toolTab-connectors">
+          <p class="panel-lede">Live services Heros can look things up in. It picks one by itself when your question needs it. Type <b>@</b> to choose one yourself. They only read, and never change anything.</p>
+          <div class="app-list" id="connectorList"></div>
+          </div>
+          <div class="tool-pane" id="toolPane-mcp" role="tabpanel" aria-labelledby="toolTab-mcp">
+          <p class="panel-lede">Tools from other services, through the open MCP standard. Turn on the ones you need: fewer make better choices. Your question is sent to a server when it is used.</p>
+          <details class="mcp-add authed-only" id="mcpAdd">
+            <summary><i class="fa-solid fa-plus"></i> Add a custom MCP server</summary>
+            <form id="mcpForm">
+              <label>Name<input class="auth-input" name="name" required maxlength="60" placeholder="Company wiki" autocomplete="off" /></label>
+              <label>Address<input class="auth-input" name="url" type="url" required placeholder="https://example.com/mcp" autocomplete="off" /></label>
+              <label>Token, if it needs one<input class="auth-input" name="token" type="password" autocomplete="off" /></label>
+              <label>When should Heros use it?<input class="auth-input" name="description" maxlength="200" placeholder="For questions about our products and teams" autocomplete="off" /></label>
+              <label class="check"><input type="checkbox" name="allow_all" /><span>Also allow tools that can change or delete things. Only do this for a server you trust.</span></label>
+              <button type="submit" class="btn btn-sm">Connect</button>
+            </form>
+          </details>
+          <div class="app-list" id="mcpList"></div>
+          </div>
         </section>
 
         <!-- Apps & tools -->
@@ -549,7 +672,7 @@
             </div>
             <div class="help-item">
               <div class="help-icon"><i class="fa-solid fa-chart-pie"></i></div>
-              <div class="help-text-group"><div class="help-title">Infinsight AI Analyst</div><div class="help-desc">Upload datasets to generate interactive visualizations and insights.</div></div>
+              <div class="help-text-group"><div class="help-title">Infinsight Data Analyst Assistant</div><div class="help-desc">Upload datasets to generate interactive visualizations and insights.</div></div>
               <a href="{% url 'infinsight_home' %}" class="btn btn-sm btn-outline">Launch</a>
             </div>
             <div class="help-item">
@@ -559,7 +682,7 @@
             </div>
             <div class="help-item">
               <div class="help-icon"><i class="fa-solid fa-compass"></i></div>
-              <div class="help-text-group"><div class="help-title">Discover Heros</div><div class="help-desc">Explore Heros AI architecture, model comparisons, and showcase.</div></div>
+              <div class="help-text-group"><div class="help-title">Discover Heros</div><div class="help-desc">Explore Heros architecture, assistant comparisons, and showcase.</div></div>
               <a href="{% url 'landing' %}" class="btn btn-sm btn-outline">Explore</a>
             </div>
           </div>
@@ -570,7 +693,7 @@
           <h2 class="settings-panel-title">Privacy &amp; Security</h2>
           <div class="info-card">
             <div class="info-card-head"><span><i class="fa-solid fa-shield-halved"></i> Data Collection &amp; Usage</span></div>
-            <p>Your privacy is our top priority. We firmly believe that your data belongs to you. Heros does <strong>not</strong> collect personal conversation data to train our AI models. Any queries you make are processed strictly for generating your immediate response.</p>
+            <p>Your privacy is our top priority. We firmly believe that your data belongs to you. Heros does <strong>not</strong> collect personal conversation data to train AI. Any queries you make are processed strictly for generating your immediate response.</p>
           </div>
           <div class="info-card">
             <div class="info-card-head"><span><i class="fa-solid fa-key"></i> API Key Encryption</span></div>
@@ -592,7 +715,7 @@
           </div>
           <div class="info-card">
             <div class="info-card-head"><span><i class="fa-solid fa-shield-halved"></i> Privacy &amp; Zero Training</span></div>
-            <p>Heros enforces a strict zero model training policy on user chat prompts, API payloads, and uploaded documents. All third-party provider keys are encrypted locally using AES-256 before storage.</p>
+            <p>Heros enforces a strict zero AI training policy on user chat prompts, API payloads, and uploaded documents. All third-party provider keys are encrypted locally using AES-256 before storage.</p>
           </div>
           <div class="info-card">
             <div class="info-card-head"><span><i class="fa-solid fa-lock"></i> Data Governance &amp; Controls</span></div>
@@ -608,7 +731,7 @@
         <section class="settings-panel" id="spanel-about">
           <h2 class="settings-panel-title">About Heros</h2>
           <div class="about-hero">
-            <div class="about-logo-wrap"><img src="{% static 'images/Hero_ai.png' %}" alt="Heros" /></div>
+            <div class="about-logo-wrap"><img src="{% static 'images/heros-mascot.png' %}" alt="Heros" /></div>
             <div>
               <div class="about-title">Heros</div>
               <div class="about-badge">Heros 5th Gen</div>
@@ -618,7 +741,7 @@
           <div class="about-coming-soon">
             <h3><i class="fa-solid fa-wand-magic-sparkles"></i> What's New in Heros 5th Gen</h3>
             <p><strong>Fast Mode Routing:</strong> Heros now dynamically races Gemini, Groq, and OpenRouter in parallel, returning the fastest available response to ensure you never face 503 downtimes.</p>
-            <p><strong>Zeno Pro 3.5 &amp; Zuno 2.1:</strong> Redesigned Zuno interface to match Heros ecosystem, with completely overhauled fallback models for Zeno Extension to prevent hallucinations.</p>
+            <p><strong>Zeno Pro 3.5 &amp; Zuno 2.1:</strong> Redesigned Zuno interface to match Heros ecosystem, with completely overhauled fallbacks for the Zeno extension to prevent hallucinations.</p>
             <p><strong>Deep Web Search:</strong> Upgraded scraping pipeline using DuckDuckGo, Wikipedia, Serply and Serpstack concurrently.</p>
           </div>
           <div class="panel-actions">
@@ -634,11 +757,11 @@
           <div class="help-grid">
             <div class="help-item"><div class="help-icon"><i class="fa-regular fa-message"></i></div><div class="help-text-group"><div class="help-title">Start a conversation</div><div class="help-desc">Type your message and press Enter or click send to chat with Heros.</div></div></div>
             <div class="help-item"><div class="help-icon"><i class="fa-solid fa-paperclip"></i></div><div class="help-text-group"><div class="help-title">Attach files</div><div class="help-desc">Click the + button in the message box to upload and attach files for analysis.</div></div></div>
-            <div class="help-item"><div class="help-icon"><i class="fa-solid fa-sliders"></i></div><div class="help-text-group"><div class="help-title">Input Controls</div><div class="help-desc">Toggle Coding mode, Web Search, Fast mode, or switch AI models directly from the controls below the text box.</div></div></div>
+            <div class="help-item"><div class="help-icon"><i class="fa-solid fa-sliders"></i></div><div class="help-text-group"><div class="help-title">Input Controls</div><div class="help-desc">Toggle Coding mode, Web Search, Fast mode, or switch assistants directly from the controls below the text box.</div></div></div>
             <div class="help-item"><div class="help-icon"><i class="fa-solid fa-microphone"></i></div><div class="help-text-group"><div class="help-title">Voice input</div><div class="help-desc">Click the mic icon to dictate, or use "Talk" for a full voice conversation.</div></div></div>
-            <div class="help-item"><div class="help-icon"><i class="fa-solid fa-robot"></i></div><div class="help-text-group"><div class="help-title">Switch AI model</div><div class="help-desc">Use the model selector to switch between Baymax 4.5 and Halo 3.6. Enable the Developer Option in Settings to access the Developer mode!</div></div></div>
+            <div class="help-item"><div class="help-icon"><img class="face-icon" src="{% static 'images/heros-face.png' %}" alt="" /></div><div class="help-text-group"><div class="help-title">Switch assistant</div><div class="help-desc">Use the assistant picker to switch between Baymax 4.5 and Halo 3.6. Enable the Developer Option in Settings to access the Developer mode!</div></div></div>
             <div class="help-item"><div class="help-icon"><i class="fa-brands fa-chrome"></i></div><div class="help-text-group"><div class="help-title">Zeno Chrome Extension</div><div class="help-desc">Install the Zeno Pro 3.5 extension to chat with Heros from anywhere on the web. Try Eco mode for fast text, or Plus mode for full NLP coding/search capabilities.</div></div></div>
-            <div class="help-item"><div class="help-icon"><i class="fa-solid fa-chart-line"></i></div><div class="help-text-group"><div class="help-title">AI Analyst (Infinsight)</div><div class="help-desc">Open Infinsight from the sidebar (or Settings › Apps &amp; Tools) to upload data and get intelligent insights and graphs.</div></div></div>
+            <div class="help-item"><div class="help-icon"><i class="fa-solid fa-chart-line"></i></div><div class="help-text-group"><div class="help-title">Data analyst assistant (Infinsight)</div><div class="help-desc">Open Infinsight from the sidebar (or Settings › Apps &amp; Tools) to upload data and get intelligent insights and graphs.</div></div></div>
             <div class="help-item"><div class="help-icon"><i class="fa-regular fa-envelope"></i></div><div class="help-text-group"><div class="help-title">Contact support</div><div class="help-desc">Reach us directly at <strong>huddy1910@gmail.com</strong></div></div></div>
           </div>
 
@@ -675,5 +798,7 @@
 
 {% block scripts %}
   {{ dev_models|json_script:"devModelsData" }}
+  <script src="{% static 'heros/js/tools.js' %}" defer></script>
+  <script src="{% static 'heros/js/memory.js' %}" defer></script>
   <script src="{% static 'heros/js/chat.js' %}" defer></script>
 {% endblock %}

@@ -1,0 +1,148 @@
+{% load static %}
+{# Infinsight > user menu > Settings. The script is heros/js/infinsight-settings.js; it looks like the chat's settings. #}
+<div class="modal-overlay" id="insSettings">
+  <div class="settings-card" role="dialog" aria-modal="true" aria-label="Settings">
+    <nav class="settings-nav">
+      <div class="settings-nav-section-label">Settings</div>
+      <button type="button" class="settings-nav-item" data-page="general"><i class="fa-solid fa-sliders"></i> General</button>
+      <button type="button" class="settings-nav-item" data-page="skills"><i class="fa-solid fa-wand-magic-sparkles"></i> Skills</button>
+      <button type="button" class="settings-nav-item" data-page="personalization"><i class="fa-regular fa-user"></i> Personalization</button>
+      <button type="button" class="settings-nav-item" data-page="instructions"><img class="face-icon" src="{% static 'images/heros-face.png' %}" alt="" /> Custom Instructions</button>
+      <div class="settings-nav-section-label">More</div>
+      <button type="button" class="settings-nav-item" data-page="account"><i class="fa-regular fa-id-card"></i> Account</button>
+      <button type="button" class="settings-nav-item" data-page="apikeys"><i class="fa-solid fa-key"></i> API Key</button>
+      <button type="button" class="settings-nav-item" data-page="privacy"><i class="fa-solid fa-shield-halved"></i> Privacy</button>
+      <button type="button" class="settings-nav-item" data-page="chat"><i class="fa-regular fa-comment"></i> Chat settings</button>
+    </nav>
+
+    <div class="settings-content">
+      <button type="button" class="modal-close settings-close-desktop" data-close aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+
+      <section class="settings-panel" data-panel="general">
+        <h2 class="settings-panel-title">General</h2>
+        <div class="modal-section">
+          <div class="modal-section-label"><i class="fa-solid fa-circle-half-stroke"></i> Appearance</div>
+          <div class="theme-switcher">
+            <button type="button" class="theme-btn" data-theme-choice="light"><div class="theme-preview light-prev"><span></span><span></span></div>Light</button>
+            <button type="button" class="theme-btn" data-theme-choice="dark"><div class="theme-preview dark-prev"><span></span><span></span></div>Dark</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="settings-panel" data-panel="skills">
+        <h2 class="settings-panel-title">Skills</h2>
+        <p class="panel-lede">Expert instructions for one kind of analysis. Type <b>/</b> in a question to use one. You can add Claude <b>.skill</b> files or a <b>SKILL.md</b>, or bring skills over from the chat. Scripts inside a skill are not run.</p>
+        <div class="panel-actions tools-actions">
+          <input type="file" id="insSkillFile" accept=".skill,.zip,.md" hidden />
+          <button type="button" class="btn btn-sm" id="insSkillAdd"><i class="fa-solid fa-plus"></i> Add a skill</button>
+        </div>
+        <details class="mcp-add" id="insChatSkills">
+          <summary><i class="fa-solid fa-file-import"></i> Import skills from the chat</summary>
+          <div class="chat-skill-bar">
+            <p class="help-desc">Skills that make files or research the web only work in the chat, so they are not listed.</p>
+            <button type="button" class="btn btn-sm btn-outline" id="insImportAll">Import all</button>
+          </div>
+          <div class="app-list chat-skill-list" id="insChatSkillList"></div>
+        </details>
+        <div class="app-list" id="insSkillList"></div>
+      </section>
+
+      <section class="settings-panel" data-panel="personalization">
+        <h2 class="settings-panel-title">Personalization</h2>
+        <p class="panel-lede">Shared with the Heros chat. Infinsight uses it for the wording of an answer, never for the numbers.</p>
+        <form data-save>
+          <div class="field">
+            <label class="modal-section-label" for="insName"><i class="fa-regular fa-user"></i> Your Name</label>
+            <input class="auth-input" type="text" id="insName" name="user_name" maxlength="100" placeholder="What should Heros call you?" />
+          </div>
+          <div class="field">
+            <label class="modal-section-label" for="insRole"><i class="fa-solid fa-briefcase"></i> What do you do?</label>
+            <textarea class="modal-textarea" id="insRole" name="user_role" maxlength="150" placeholder="e.g. I run a small online shop"></textarea>
+          </div>
+          <div class="field">
+            <label class="modal-section-label" for="insInterests"><i class="fa-solid fa-star"></i> Interests &amp; Goals</label>
+            <textarea class="modal-textarea" id="insInterests" name="user_interests" placeholder="e.g. I want to find out which products to stock"></textarea>
+          </div>
+          <div class="panel-actions"><button type="submit" class="btn"><i class="fa-solid fa-floppy-disk"></i> Save</button></div>
+        </form>
+      </section>
+
+      <section class="settings-panel" data-panel="instructions">
+        <h2 class="settings-panel-title">Custom Instructions</h2>
+        <p class="panel-lede">Shared with the Heros chat.</p>
+        <div class="modal-section">
+          <div class="toggle-row"><span class="toggle-label">Use custom instructions</span><button type="button" class="toggle" id="insUseInstructions" role="switch" aria-checked="true" aria-label="Use custom instructions"></button></div>
+        </div>
+        <form data-save>
+          <div class="field">
+            <label class="modal-section-label" for="insAbout"><i class="fa-solid fa-circle-info"></i> What should Heros know about you?</label>
+            <textarea class="modal-textarea" id="insAbout" name="user_about_me" placeholder="e.g. I'm new to statistics"></textarea>
+          </div>
+          <div class="field">
+            <label class="modal-section-label" for="insBehavior"><img class="face-icon" src="{% static 'images/heros-face.png' %}" alt="" /> How should Heros respond?</label>
+            <textarea class="modal-textarea" id="insBehavior" name="user_instruction" placeholder="e.g. Short answers in simple English, with a table"></textarea>
+          </div>
+          <div class="panel-actions"><button type="submit" class="btn"><i class="fa-solid fa-floppy-disk"></i> Save</button></div>
+        </form>
+      </section>
+
+      <section class="settings-panel" data-panel="account">
+        <h2 class="settings-panel-title">Account Info</h2>
+        <div class="account-card">
+          <div class="account-card-head">
+            <div class="user-avatar lg"><i class="fa-solid fa-user"></i></div>
+            <div><div class="account-name" id="insAccountName"></div><div class="account-email" id="insAccountEmail"></div></div>
+          </div>
+          <dl class="kv-list">
+            <div><dt><i class="fa-solid fa-chart-simple"></i> Datasets</dt><dd id="insAccountFiles"></dd></div>
+          </dl>
+        </div>
+        <div class="panel-actions"><button type="button" class="btn btn-danger-outline" id="insLogout"><i class="fa-solid fa-arrow-right-from-bracket"></i> Log Out</button></div>
+      </section>
+
+      <section class="settings-panel" data-panel="apikeys">
+        <h2 class="settings-panel-title">API Key</h2>
+        <form id="insKeyForm">
+          <div class="field">
+            <label class="modal-section-label" for="insGeminiKey"><i class="fa-solid fa-star"></i> Gemini API Key <span class="badge" id="insKeyState"></span></label>
+            <input class="auth-input key-input" type="text" id="insGeminiKey" required autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1password-ignore="true" data-form-type="other" />
+            <div class="field-hint"><i class="fa-solid fa-circle-info"></i> Infinsight only needs this key. Get one at <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">Google AI Studio</a></div>
+          </div>
+          <div class="api-info-box">
+            <i class="fa-solid fa-shield-halved"></i>
+            <div><strong>Your key is stored encrypted</strong><br /><span>It is kept on the server and shared with the Heros chat.</span></div>
+          </div>
+          <div class="panel-actions"><button type="submit" class="btn"><i class="fa-solid fa-floppy-disk"></i> Save</button></div>
+        </form>
+      </section>
+
+      <section class="settings-panel" data-panel="privacy">
+        <h2 class="settings-panel-title">Privacy</h2>
+        <div class="info-card">
+          <div class="info-card-head"><span><i class="fa-solid fa-file-shield"></i> Your files</span></div>
+          <p>Files are stored encrypted and belong to your account only. Deleting a dataset in the sidebar also deletes its file and its chat.</p>
+        </div>
+        <div class="info-card">
+          <div class="info-card-head"><span><i class="fa-solid fa-robot"></i> What the AI sees</span></div>
+          <p>To answer a question, parts of the file are sent to Google Gemini with your API key.</p>
+        </div>
+        <div class="panel-actions">
+          <a class="btn btn-outline" href="{% url 'privacy' %}" target="_blank">Privacy policy</a>
+          <a class="btn btn-outline" href="{% url 'terms' %}" target="_blank">Terms of service</a>
+        </div>
+      </section>
+
+      <section class="settings-panel" data-panel="chat">
+        <h2 class="settings-panel-title">Chat settings</h2>
+        <p class="panel-lede">These only work in the Heros chat. The buttons open them there.</p>
+        <div class="app-list">
+          <div class="help-item"><div class="help-icon"><i class="fa-solid fa-brain"></i></div><div class="help-text-group"><div class="help-title">Memory</div><div class="help-desc">What Heros remembers about you</div></div><a class="btn btn-sm btn-outline" href="/?settings=memory">Open</a></div>
+          <div class="help-item"><div class="help-icon"><i class="fa-solid fa-wand-magic-sparkles"></i></div><div class="help-text-group"><div class="help-title">Chat skills</div><div class="help-desc">Add and delete the skills of the chat</div></div><a class="btn btn-sm btn-outline" href="/?settings=tools-skills">Open</a></div>
+          <div class="help-item"><div class="help-icon"><i class="fa-solid fa-plug"></i></div><div class="help-text-group"><div class="help-title">Connectors &amp; MCP servers</div><div class="help-desc">GitHub, Notion, weather and more</div></div><a class="btn btn-sm btn-outline" href="/?settings=tools-connectors">Open</a></div>
+          <div class="help-item"><div class="help-icon"><i class="fa-solid fa-key"></i></div><div class="help-text-group"><div class="help-title">Other API keys</div><div class="help-desc">OpenRouter, Groq and Hugging Face</div></div><a class="btn btn-sm btn-outline" href="/?settings=apikeys">Open</a></div>
+          <div class="help-item"><div class="help-icon"><i class="fa-regular fa-circle-question"></i></div><div class="help-text-group"><div class="help-title">Help &amp; Support</div><div class="help-desc">Questions, problems and contact</div></div><a class="btn btn-sm btn-outline" href="/?settings=help">Open</a></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>

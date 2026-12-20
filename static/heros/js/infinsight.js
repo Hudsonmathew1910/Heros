@@ -15,6 +15,7 @@ const state = {
   currentSession: null,
   sessions: [],
   selectedFile: null,
+  uploading: false,         // one upload at a time
   polling: null,
   // Auth state
   loggedIn: false,
@@ -61,6 +62,9 @@ document.addEventListener("DOMContentLoaded", async () => {
 
 // ── Auth Logic ─────────────────────────────────────────────────
 async function bootstrapAuth() {
+  const urlSession = sessionIdFromUrl();
+  // A link to a session: show that it is coming, not the start screen
+  const uncover = urlSession ? HerosShell.coverWithSkeleton(document.getElementById("insWelcome")) : null;
   try {
     const res  = await fetch("/api/auth/check-session", { credentials: 'include' });
     const data = await res.json();
@@ -77,11 +81,51 @@ async function bootstrapAuth() {
   await checkGeminiStatus();
   renderAuthUI();
   loadSessions();
+  if (urlSession) { openSession(urlSession, { push: false }); uncover(); }
+}
+
+// ── Each session has its own address: /infinsight/c/<id>/ ───────
+const SESSION_PATH = /^\/infinsight\/c\/([0-9a-f-]{36})\/?$/i;
+function sessionIdFromUrl() {
+  const m = location.pathname.match(SESSION_PATH);
+  return m ? m[1].toLowerCase() : null;
+}
+function setSessionUrl(id, replace = false) {
+  const want = id ? `/infinsight/c/${id}/` : "/infinsight/";
+  if (location.pathname === want) return;
+  history[replace ? "replaceState" : "pushState"]({ sessionId: id || null }, "", want);
+}
+window.addEventListener("popstate", () => {
+  const id = sessionIdFromUrl();
+  if (id) { if (id !== state.currentSessionId) openSession(id, { push: false }); }
+  else if (state.currentSessionId) showWelcome();
+});
+
+// Back to the start screen (no session open)
+function showWelcome() {
+  stopPolling();
+  state.currentSessionId = null;
+  state.currentSession = null;
+  const chatArea = document.getElementById("insChatArea");
+  const welcome = document.getElementById("insWelcome");
+  const title = document.getElementById("currentSessionTitle");
+  const badge = document.getElementById("currentSessionBadge");
+  const banner = document.getElementById("processingBanner");
+  if (chatArea) chatArea.classList.remove("active");
+  if (welcome) welcome.style.display = "flex";
+  if (title) title.textContent = "Infinsight";
+  if (badge) {
+    badge.textContent = "AI Analyst";
+    badge.className = "ins-session-badge none";
+  }
+  if (banner) banner.classList.remove("visible");
+  renderSessionsList();
 }
 
 function renderAuthUI() {
   const area = document.getElementById("authArea");
   if (!area) return;
+  _insSkills = null;            // the skills belong to whoever is logged in
 
   document.body.classList.toggle("is-authed", !!state.loggedIn);
   if (!state.loggedIn) {
@@ -113,6 +157,7 @@ function renderAuthUI() {
         <a class="menu-item ins-dd-item" href="/"><i class="fa-regular fa-comment"></i> Chat</a>
         <a class="menu-item ins-dd-item" href="/platform/"><i class="fa-solid fa-terminal"></i> Platform</a>
         <a class="menu-item ins-dd-item" href="/landing/"><i class="fa-regular fa-compass"></i> Discover Heros</a>
+        <button type="button" class="menu-item ins-dd-item" onclick="openInsSettings()"><i class="fa-solid fa-gear"></i> Settings</button>
         <div class="menu-sep"></div>
         <button class="menu-item ins-dd-item danger" id="logoutBtn">
           <i class="fa-solid fa-right-from-bracket"></i> Sign Out
@@ -320,6 +365,7 @@ async function doLogout() {
   state.currentSessionId = null;
   state.currentSession = null;
   state.sessions = [];
+  setSessionUrl(null, true);
 
   await checkGeminiStatus();
   renderAuthUI();
@@ -405,7 +451,20 @@ async function checkGeminiStatus() {
   renderGuestBanner();
 }
 
+/* Shown next to both upload boxes: what happens to the file */
+function renderPrivacyNote() {
+  const kept = state.loggedIn
+    ? "It is kept until you delete its session."
+    : `It is deleted with its chats after ${state.guestTtlHours} hours, unless you sign in before then.`;
+  document.querySelectorAll("[data-privacy-note]").forEach(el => {
+    el.innerHTML = `Your file is stored encrypted and other users cannot open it. ${kept} ` +
+      `To answer you, its text goes to Google Gemini and a search index at Pinecone. ` +
+      `<a href="/privacy" target="_blank" onclick="event.stopPropagation()">Privacy Policy</a>`;
+  });
+}
+
 function renderGuestBanner() {
+  renderPrivacyNote();
   const banner = document.getElementById("guestBanner");
   const text = document.getElementById("guestBannerText");
   const mb = maxUploadMb();
@@ -513,11 +572,13 @@ function toggleInsTheme() {
 
 /* Chart.js colours follow the active theme */
 function applyChartTheme() {
+  document.querySelectorAll(".ins-diagram").forEach(drawDiagram);
   if (!window.Chart) return;
   const css = getComputedStyle(document.documentElement);
   Chart.defaults.color = css.getPropertyValue("--text-muted").trim() || "#686e62";
   Chart.defaults.borderColor = css.getPropertyValue("--border").trim() || "#dfe1d4";
   Chart.defaults.font.family = css.getPropertyValue("--font-sans").trim() || "Inter, sans-serif";
+  document.querySelectorAll(".ins-auto-chart").forEach(drawChart);
 }
 
 // ── Sidebar ────────────────────────────────────────────────────
@@ -550,6 +611,9 @@ async function loadSessions() {
     renderSessionsList();
   } catch (e) {
     console.error("Load sessions:", e);
+  } finally {
+    const skeleton = document.getElementById("sessionsSkeleton");
+    if (skeleton) { skeleton.remove(); renderSessionsList(); }
   }
 }
 
@@ -562,7 +626,7 @@ function renderSessionsList() {
   list.querySelectorAll(".ins-session-item").forEach(el => el.remove());
 
   if (!state.sessions.length) {
-    empty.style.display = "block";
+    empty.style.display = document.getElementById("sessionsSkeleton") ? "none" : "block";
     return;
   }
   empty.style.display = "none";
@@ -588,7 +652,10 @@ function renderSessionsList() {
         <div class="ins-session-meta">${msgs} msg${msgs !== 1 ? 's' : ''} · ${when}${expiry}</div>
       </div>
       <div class="ins-status-dot ${s.status}"></div>
-      <button class="ins-session-del" onclick="deleteSession('${s.session_id}', event)" title="Delete">
+      <button class="ins-session-btn" onclick="renameSession('${s.session_id}', event)" title="Rename" aria-label="Rename session">
+        <i class="fa-solid fa-pen"></i>
+      </button>
+      <button class="ins-session-btn ins-session-del" onclick="deleteSession('${s.session_id}', event)" title="Delete">
         <i class="fa-solid fa-trash"></i>
       </button>
     `;
@@ -603,11 +670,18 @@ function fileIcon(type) {
 }
 
 // ── Open session ───────────────────────────────────────────────
-async function openSession(sessionId) {
+async function openSession(sessionId, { push = true } = {}) {
+  const uncover = HerosShell.coverWithSkeleton(document.getElementById(state.currentSession ? "insMessages" : "insWelcome"));
   try {
     const res = await fetch(`/infinsight/session/${sessionId}/`, { credentials: 'include' });
-    const data = await res.json();
-    if (data.status !== "success") { notify("Could not load session.", "error"); return; }
+    const data = await res.json().catch(() => ({}));
+    if (data.status !== "success") {
+      notify("Could not load session.", "error");
+      // A link to a session that is gone, or is someone else's
+      if (sessionIdFromUrl() === String(sessionId).toLowerCase()) setSessionUrl(null, true);
+      return;
+    }
+    if (push) setSessionUrl(sessionId);
 
     state.currentSessionId = sessionId;
     state.currentSession = data.session;
@@ -655,6 +729,8 @@ async function openSession(sessionId) {
 
   } catch (e) {
     notify("Failed to load session.", "error");
+  } finally {
+    uncover();
   }
 }
 
@@ -697,7 +773,7 @@ function appendMessage(role, content, model = "") {
   row.className = "ins-msg-row";
 
   const isUser = role === "user";
-  const avatarLabel = isUser ? "Y" : "<i class='fa-solid fa-chart-simple'></i>";
+  const avatarLabel = isUser ? "Y" : "<img src='/static/images/heros-face.png' alt='Infinsight'>";
   const senderLabel = isUser ? "You" : "Infinsight";
 
   row.innerHTML = `
@@ -712,24 +788,126 @@ function appendMessage(role, content, model = "") {
   `;
   messagesEl.appendChild(row);
 
-  // Initialize any charts that were just appended
-  const charts = row.querySelectorAll('.ins-auto-chart:not(.initialized)');
-  charts.forEach(canvas => {
-    try {
-      const configStr = decodeURIComponent(canvas.getAttribute('data-chart-config'));
-      const config = JSON.parse(configStr);
+  row.querySelectorAll(".ins-auto-chart").forEach(drawChart);
+  row.querySelectorAll(".ins-diagram").forEach(drawDiagram);
+}
 
-      // Enforce responsive defaults
-      if (!config.options) config.options = {};
-      config.options.responsive = true;
-      config.options.maintainAspectRatio = false;
+// ── Charts (Chart.js) and diagrams (Mermaid) ───────────────────
+// Series colours in a fixed order that stays readable for colour-blind people, per theme
+const CHART_COLORS = {
+  light: ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"],
+  dark: ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"],
+};
 
-      new Chart(canvas, config);
-      canvas.classList.add('initialized');
-    } catch (e) {
-      console.error("Failed to initialize Chart.js:", e);
+function isDarkTheme() {
+  const set = document.documentElement.getAttribute("data-theme");
+  return set ? set === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+function drawChart(canvas) {
+  try {
+    const config = JSON.parse(decodeURIComponent(canvas.dataset.chartConfig));
+    styleChart(config);
+    const bars = config.options.indexAxis === "y" ? (config.data.labels || []).length : 0;
+    canvas.parentElement.style.height = bars > 8 ? Math.min(bars * 30 + 90, 900) + "px" : "";
+    Chart.getChart(canvas)?.destroy();
+    new Chart(canvas, config);
+  } catch (e) {
+    console.error("Failed to draw the chart:", e);
+    canvas.parentElement.outerHTML = codeBlock("chart", esc(decodeURIComponent(canvas.dataset.chartConfig)));
+  }
+}
+
+/* The AI chooses the type and the numbers; the look is always ours */
+function styleChart(config) {
+  const colors = CHART_COLORS[isDarkTheme() ? "dark" : "light"];
+  const round = ["pie", "doughnut", "polarArea"].includes(config.type);
+  const surface = cssVar("--surface");
+  const sets = config.data.datasets;
+  sets.forEach((set, i) => {
+    const color = colors[i % colors.length];
+    const type = set.type || config.type;
+    if (round) {
+      Object.assign(set, { backgroundColor: set.data.map((_, n) => colors[n % colors.length]), borderColor: surface, borderWidth: 2 });
+    } else if (type === "bar") {
+      Object.assign(set, { backgroundColor: color, borderColor: surface, borderWidth: sets.length > 1 ? 1 : 0, borderRadius: 4, maxBarThickness: 44 });
+    } else {
+      Object.assign(set, {
+        borderColor: color, borderWidth: 2, pointBackgroundColor: color, pointBorderColor: surface, pointHoverRadius: 6,
+        pointRadius: type === "line" && set.data.length > 40 ? 0 : 4, backgroundColor: color + (type === "line" || type === "radar" ? "22" : "cc"),
+      });
     }
   });
+  const options = config.options = config.options || {};
+  options.responsive = true;
+  options.maintainAspectRatio = false;
+  const points = ["scatter", "bubble"].includes(config.type);
+  if (!round) options.interaction = { mode: points ? "nearest" : "index", intersect: points, axis: options.indexAxis === "y" ? "y" : "x" };
+  options.plugins = options.plugins || {};
+  options.plugins.legend = { ...options.plugins.legend, display: round || sets.length > 1, position: "bottom" };
+}
+
+let mermaidLoading = null;
+let diagramCount = 0;
+
+/* Mermaid is large, so it is loaded with the first diagram only */
+function loadMermaid() {
+  mermaidLoading = mermaidLoading || new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js";
+    script.integrity = "sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2";
+    script.crossOrigin = "anonymous";
+    script.onload = () => resolve(window.mermaid);
+    script.onerror = () => { mermaidLoading = null; script.remove(); reject(new Error("Mermaid could not be loaded")); };
+    document.head.appendChild(script);
+  });
+  return mermaidLoading;
+}
+
+/*
+ * A file can hold hidden instructions for the AI, so a diagram may only draw text: no settings, pictures,
+ * links to other sites or HTML (except <br>), which could send data out.
+ */
+function plainDiagram(source) {
+  return source
+    .replace(/^\s*---\n[\s\S]*?\n---\n/, "")
+    .replace(/%%\{[\s\S]*?(\}%%|$)/g, "")
+    .replace(/@\{[\s\S]*?(\}|$)/g, "")
+    .replace(/url\s*\(/gi, "(")
+    .replace(/<\s*\/?\s*(?!br\s*\/?>|\w+>>)[a-z][^>]*(>|$)/gi, "");
+}
+
+/* Mind maps and timelines take their colours from a numbered scale */
+function diagramScale() {
+  const scale = { git0: cssVar("--primary"), gitBranchLabel0: cssVar("--on-primary") };
+  for (let i = 0; i < 12; i++) Object.assign(scale, { ["cScale" + i]: cssVar("--border-strong"), ["cScaleLabel" + i]: cssVar("--text") });
+  return scale;
+}
+
+async function drawDiagram(box) {
+  const source = plainDiagram(decodeURIComponent(box.dataset.diagram));
+  try {
+    const mermaid = await loadMermaid();
+    mermaid.initialize({
+      startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true, theme: "base",
+      fontFamily: cssVar("--font-sans") || "Inter, sans-serif",
+      themeVariables: {
+        darkMode: isDarkTheme(), background: cssVar("--surface"), primaryColor: cssVar("--surface-2"),
+        primaryTextColor: cssVar("--text"), primaryBorderColor: cssVar("--accent"), lineColor: cssVar("--text-muted"),
+        textColor: cssVar("--text"), secondaryColor: cssVar("--surface-2"), tertiaryColor: cssVar("--surface"),
+        edgeLabelBackground: cssVar("--surface"), ...diagramScale(),
+      },
+    });
+    const { svg } = await mermaid.render("insDiagram" + ++diagramCount, source);
+    box.innerHTML = svg;
+  } catch (e) {
+    console.error("Failed to draw the diagram:", e);
+    box.outerHTML = "<p>This diagram could not be drawn. Ask again, or use its text below.</p>" + codeBlock("mermaid", esc(source));
+  }
 }
 
 function insCopyMsg(btn) {
@@ -766,7 +944,7 @@ function appendTyping() {
   row.className = "ins-msg-row";
   row.id = "ins-typing-row";
   row.innerHTML = `
-    <div class="ins-avatar ai"><i class="fa-solid fa-chart-simple"></i></div>
+    <div class="ins-avatar ai"><img src='/static/images/heros-face.png' alt='Infinsight'></div>
     <div class="ins-msg-content ai">
       <div class="ins-sender ai">Infinsight</div>
       <div class="ins-typing">
@@ -809,27 +987,25 @@ function renderMarkdown(text) {
   html = html.replace(/```([a-z0-9+# ]*)\n?([\s\S]*?)```/gi, (_, lang, code) => {
     const language = (lang || '').trim().toLowerCase();
 
-    // Auto-Graph Chart detection
-    if (language === 'json chart' || language === 'chart') {
+    if (language === 'mermaid') {
+      return `<div class="ins-diagram" data-diagram="${encodeData(unesc(code.trim()))}"></div>`;
+    }
+
+    // A chart: ```json chart, or plain ```json that holds one
+    if (['json chart', 'chart', 'json'].includes(language)) {
       try {
         const rawJson = unesc(code.trim());
-        JSON.parse(rawJson); // Validate JSON
-        const encodedJson = encodeURIComponent(rawJson);
-        return `<div class="ins-chart-container"><canvas class="ins-auto-chart" data-chart-config="${encodedJson}"></canvas></div>`;
+        const config = JSON.parse(rawJson);
+        if (config.type && Array.isArray(config.data?.datasets)) {
+          return `<div class="ins-chart-container"><canvas class="ins-auto-chart" data-chart-config="${encodeData(rawJson)}"></canvas></div>`;
+        }
       } catch (e) {
         console.error("Invalid chart JSON:", e);
         // Fallback to normal rendering if JSON is invalid
       }
     }
 
-    return `
-      <div class="ins-code-block">
-        <div class="ins-code-header">
-          <span>${language || 'code'}</span>
-          <button class="ins-copy-msg-btn" onclick="insCopyCodeBlock(this)" title="Copy code"><i class="fa-regular fa-copy"></i></button>
-        </div>
-        <pre><code class="language-${language}">${code.trim()}</code></pre>
-      </div>`;
+    return codeBlock(language, code.trim());
   });
   // Inline code
   html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
@@ -855,6 +1031,23 @@ function renderMarkdown(text) {
   html = html.replace(/<p><\/p>/g, '');
 
   return html;
+}
+
+/* `code` is already escaped */
+function codeBlock(language, code) {
+  return `
+      <div class="ins-code-block">
+        <div class="ins-code-header">
+          <span>${language || 'code'}</span>
+          <button class="ins-copy-msg-btn" onclick="insCopyCodeBlock(this)" title="Copy code"><i class="fa-regular fa-copy"></i></button>
+        </div>
+        <pre><code class="language-${language}">${code}</code></pre>
+      </div>`;
+}
+
+/* For a data- attribute; * would be read as bold by the rules after the code blocks */
+function encodeData(text) {
+  return encodeURIComponent(text).replace(/\*/g, "%2A");
 }
 
 function renderTable(html) {
@@ -953,6 +1146,7 @@ async function sendInsMessage() {
               updateTypingStatus(data.message);
             } else if (data.type === "final") {
               removeTyping();
+              if (data.skills && data.skills.length) appendSkillNote(data.skills);
               if (data.error && data.error !== "session_not_ready") {
                  appendMessage("ai", "" + data.reply);
               } else {
@@ -985,6 +1179,7 @@ async function sendInsMessage() {
 }
 
 function handleInsKey(e) {
+  if (insSkillKey(e)) return;
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     sendInsMessage();
@@ -1006,7 +1201,23 @@ function insToggleSend() {
 }
 
 // ── Upload gate (auth + API key checks) ──────────────────────────
-function handleUploadClick() {
+// One file at a time: wait while one is uploading or still being processed
+// (a session still processing after 10 minutes is taken as stuck, as on the server)
+const processing = () => state.sessions.some(s =>
+  s.status === "processing" && Date.now() - new Date(s.created_at).getTime() < 10 * 60 * 1000);
+
+async function uploadBusy() {
+  if (!state.uploading && processing()) {
+    await loadSessions();          // the list may be older than the indexing
+    renderSessionsList();
+  }
+  if (!state.uploading && !processing()) return false;
+  notify("A file is still uploading or being processed. Please wait until it is ready.", "error");
+  return true;
+}
+
+async function handleUploadClick() {
+  if (await uploadBusy()) return;
   if (!state.loggedIn) {
     // Guest: own key → unlimited; otherwise the free upload
     if (state.hasGeminiKey || state.freeUploadsLeft > 0) { openUploadModal(); return; }
@@ -1055,7 +1266,7 @@ function handleWelcomeDrop(e) {
   const dz = document.getElementById("welcomeDropZone");
   if (dz) dz.classList.remove("drag-over");
   const files = e.dataTransfer.files;
-  if (files.length) { openUploadModal(); setTimeout(() => applySelectedFile(files[0]), 100); }
+  if (files.length) uploadBusy().then(busy => { if (!busy) { openUploadModal(); setTimeout(() => applySelectedFile(files[0]), 100); } });
 }
 
 function handleFileSelect(input) {
@@ -1100,14 +1311,18 @@ function clearSelectedFile() {
 
   if (display) display.classList.remove("visible");
   if (drop) drop.classList.remove("has-file");
-  if (submit) submit.disabled = true;
+  if (submit) {
+    submit.disabled = true;
+    submit.innerHTML = '<i class="fa-solid fa-rocket"></i> Start Analysis';
+  }
   if (input) input.value = "";
   if (progress) progress.classList.remove("visible");
   if (bar) bar.style.width = "0%";
 }
 
 async function submitUpload() {
-  if (!state.selectedFile) return;
+  if (!state.selectedFile || state.uploading) return;
+  state.uploading = true;
 
   const btn = document.getElementById("uploadSubmitBtn");
   if (btn) {
@@ -1155,6 +1370,8 @@ async function submitUpload() {
       btn.disabled = false;
       btn.innerHTML = '<i class="fa-solid fa-rocket"></i> Start Analysis';
     }
+  } finally {
+    state.uploading = false;
   }
 }
 
@@ -1170,6 +1387,34 @@ function animateProgress() {
 }
 
 // ── Delete session ─────────────────────────────────────────────
+function renameSession(sessionId, e) {
+  e.stopPropagation();
+  const nameEl = e.target.closest(".ins-session-item").querySelector(".ins-session-name");
+  HerosShell.inlineRename(nameEl, async (title) => {
+    try {
+      const res = await fetch(`/infinsight/session/${sessionId}/rename/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": getCsrfToken() },
+        credentials: 'include',
+        body: JSON.stringify({ title })
+      });
+      const data = await res.json();
+      if (data.status === "success") {
+        const s = state.sessions.find(x => x.session_id === sessionId);
+        if (s) s.session_name = data.session_name;
+        if (state.currentSessionId === sessionId) {
+          document.getElementById("currentSessionTitle").textContent = data.session_name;
+        }
+      } else {
+        notify(data.message || "Rename failed.", "error");
+      }
+    } catch (err) {
+      notify("Network error.", "error");
+    }
+    renderSessionsList();   // also puts the old name back if it failed
+  });
+}
+
 async function deleteSession(sessionId, e) {
   e.stopPropagation();
   if (!confirm("Delete this analysis session? This cannot be undone.")) return;
@@ -1183,20 +1428,8 @@ async function deleteSession(sessionId, e) {
     if (data.status === "success") {
       notify("Session deleted.", "info");
       if (state.currentSessionId === sessionId) {
-        state.currentSessionId = null;
-        state.currentSession = null;
-        const chatArea = document.getElementById("insChatArea");
-        const welcome = document.getElementById("insWelcome");
-        const title = document.getElementById("currentSessionTitle");
-        const badge = document.getElementById("currentSessionBadge");
-
-        if (chatArea) chatArea.classList.remove("active");
-        if (welcome) welcome.style.display = "flex";
-        if (title) title.textContent = "Infinsight";
-        if (badge) {
-          badge.textContent = "AI Analyst";
-          badge.className = "ins-session-badge none";
-        }
+        showWelcome();
+        setSessionUrl(null);
       }
       await loadSessions();
       renderSessionsList();
@@ -1214,3 +1447,112 @@ function formatBytes(bytes) {
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
   return (bytes / (1024 * 1024)).toFixed(1) + " MB";
 }
+
+
+// ── Skills: type / in a question ("/trend of sales by month") ─────────────
+// The menu shows the skills that fit the open file (tables or PDF); the server adds their instructions.
+let _insSkills = null, _skillItems = [], _skillIndex = 0, _skillStart = 0;
+
+async function loadInsSkills() {
+  if (!_insSkills) {
+    try {
+      const res = await fetch("/infinsight/skills/", { credentials: "include" });
+      const data = await res.json();
+      _insSkills = data.status === "success" ? data.skills : [];
+    } catch (_) { return []; }
+  }
+  return _insSkills;
+}
+
+function _skillWordAtCursor(input) {
+  const before = input.value.slice(0, input.selectionStart);
+  const m = before.match(/(?:^|\s)\/([a-z0-9-]*)$/i);
+  return m ? { word: m[1].toLowerCase(), start: before.length - m[1].length - 1 } : null;
+}
+
+function _skillFits(skill) {
+  const type = state.currentSession && state.currentSession.file_type;
+  const kind = type === "pdf" ? "document" : type ? "table" : "";
+  return skill.files === "any" || !kind || skill.files === kind;
+}
+
+async function updateSkillMenu() {
+  const input = document.getElementById("insInput");
+  if (!input || !_skillWordAtCursor(input)) return closeSkillMenu();
+  const skills = await loadInsSkills();
+  const at = _skillWordAtCursor(input);
+  if (!at) return closeSkillMenu();
+  _skillStart = at.start;
+  _skillItems = skills.filter(s => _skillFits(s) && (!at.word || s.name.includes(at.word) || s.description.toLowerCase().includes(at.word)));
+  if (!_skillItems.length) return closeSkillMenu();
+  _skillIndex = Math.min(_skillIndex, _skillItems.length - 1);
+  let menu = document.getElementById("insSkillMenu");
+  if (!menu) {
+    menu = document.createElement("div");
+    menu.id = "insSkillMenu";
+    menu.className = "ins-skill-menu";
+    menu.setAttribute("role", "listbox");
+    menu.addEventListener("mousedown", (e) => {
+      const row = e.target.closest(".ins-skill-item");
+      if (row) { e.preventDefault(); pickSkill(+row.dataset.n); }
+    });
+    document.querySelector(".ins-input-wrap").prepend(menu);
+  }
+  menu.innerHTML = _skillItems.map((s, n) => `
+    <div class="ins-skill-item${n === _skillIndex ? " active" : ""}" role="option" data-n="${n}" aria-selected="${n === _skillIndex}">
+      <i class="fa-solid fa-wand-magic-sparkles"></i><b>/${esc(s.name)}</b><span>${esc(s.description)}</span>
+    </div>`).join("");
+  menu.hidden = false;
+  menu.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+}
+
+function closeSkillMenu() {
+  const menu = document.getElementById("insSkillMenu");
+  if (menu) menu.hidden = true;
+  _skillItems = []; _skillIndex = 0;
+}
+
+function pickSkill(n) {
+  const input = document.getElementById("insInput"), skill = _skillItems[n];
+  if (!input || !skill) return;
+  input.setRangeText(`/${skill.name} `, _skillStart, input.selectionStart, "end");
+  closeSkillMenu();
+  input.focus();
+  insAutoResize(input); insToggleSend();
+}
+
+/* Arrow keys, Enter and Tab work in the menu while it is open. True when the key was used. */
+function insSkillKey(e) {
+  if (!_skillItems.length) return false;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    _skillIndex = (_skillIndex + (e.key === "ArrowDown" ? 1 : -1) + _skillItems.length) % _skillItems.length;
+    updateSkillMenu();
+  } else if (e.key === "Enter" || e.key === "Tab") {
+    const at = _skillWordAtCursor(e.target);
+    // The whole name is already typed: Enter sends the question as usual
+    if (e.key === "Enter" && at && _skillItems[_skillIndex].name === at.word) { closeSkillMenu(); return false; }
+    pickSkill(_skillIndex);
+  } else if (e.key === "Escape") {
+    closeSkillMenu();
+  } else return false;
+  e.preventDefault();
+  return true;
+}
+
+/* A small line above the reply: which skills it used */
+function appendSkillNote(names) {
+  const el = document.getElementById("insMessages");
+  if (!el) return;
+  const note = document.createElement("div");
+  note.className = "ins-skill-note";
+  note.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles"></i> Used ${names.map(n => "/" + esc(n)).join(", ")}`;
+  el.appendChild(note);
+}
+
+(function initSkillMenu() {
+  const input = document.getElementById("insInput");
+  if (!input) return;
+  input.addEventListener("input", updateSkillMenu);
+  input.addEventListener("click", updateSkillMenu);
+  input.addEventListener("blur", () => setTimeout(closeSkillMenu, 150));
+})();

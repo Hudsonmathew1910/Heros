@@ -2,10 +2,12 @@ from django.urls import path
 from . import views
 from . import developer_api
 from . import platform_views
+from . import tools_views
 
 urlpatterns = [
     # Home
     path('', views.home, name='home'),
+    path('chat/<uuid:chat_id>', views.chat_page, name='chat_page'),
     
     # Privacy Policy & Terms
     path('privacy', views.privacy_view, name='privacy'),
@@ -31,14 +33,36 @@ urlpatterns = [
     
     # Chat & TTS & STT
     path('api/chat', views.chat_api, name='chat_api'),
+    path('api/chat/stream', views.chat_stream_api, name='chat_stream_api'),
     path('api/chat/abort', views.abort_chat_api, name='abort_chat_api'),
     path('api/tts', views.tts_api, name='tts_api'),
     path('api/transcribe', views.transcribe_audio, name='transcribe_audio'),
     path('api/chat/history', views.get_chat_history, name='get_chat_history'),
     path('api/chat/history/<uuid:chat_id>', views.get_chat_messages, name='get_chat_messages'),
     path('api/chat/history/<uuid:chat_id>/delete', views.delete_chat, name='delete_chat'),
+    path('api/chat/history/<uuid:chat_id>/rename', views.rename_chat, name='rename_chat'),
+    path('api/chat/history/<uuid:chat_id>/pin', views.pin_chat, name='pin_chat'),
     path('api/chat/history/<uuid:chat_id>/recent', views.get_recent_messages, name='get_recent_messages'),
     
+    # Skills & Connectors
+    path('api/tools', tools_views.list_tools, name='list_tools'),
+    path('api/skills/upload', tools_views.upload_skill, name='upload_skill'),
+    path('api/skills/<slug:name>/delete', tools_views.delete_skill, name='delete_skill'),
+    path('api/connectors/<slug:connector_id>/connect', tools_views.connect, name='connect_connector'),
+    path('api/connectors/<slug:connector_id>/disconnect', tools_views.disconnect, name='disconnect_connector'),
+    path('api/mcp/add', tools_views.add_mcp, name='add_mcp'),
+    path('api/mcp/<slug:handle>/update', tools_views.update_mcp, name='update_mcp'),
+    path('api/mcp/<slug:handle>/delete', tools_views.delete_mcp, name='delete_mcp'),
+    path('api/files/<uuid:file_id>', tools_views.chat_file, name='chat_file'),
+    path('api/files/make', tools_views.make_file, name='make_file'),
+
+    # Memory
+    path('api/memory', tools_views.list_memories, name='list_memories'),
+    path('api/memory/add', tools_views.add_memories, name='add_memories'),
+    path('api/memory/clear', tools_views.clear_memories, name='clear_memories'),
+    path('api/memory/<uuid:memory_id>/update', tools_views.update_memory, name='update_memory'),
+    path('api/memory/<uuid:memory_id>/delete', tools_views.delete_memory, name='delete_memory'),
+
     # Profile & Settings
     path('api/user/profile', views.get_user_profile, name='get_user_profile'),
     path('api/user/settings', views.save_user_settings, name='save_user_settings'),        # ← ADD THIS
@@ -66,4 +90,4 @@ urlpatterns = [
     path('api/user/password/change', platform_views.change_password, name='platform_change_password'),
     path('api/user/danger/purge-logs', platform_views.purge_request_logs, name='platform_purge_logs'),
     path('api/user/danger/delete-account', platform_views.delete_developer_account, name='platform_delete_account'),
-]
+]

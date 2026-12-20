@@ -1,10 +1,7 @@
 
-import time
-import logging
 import concurrent.futures
+from backend import trace
 from backend.hero_model import ProviderError, ModelError
-
-logger = logging.getLogger("hero_ai.fast")
 
 def run_fast_route(
     baymax_instance,
@@ -53,28 +50,37 @@ def run_fast_route(
         ]
     ]
     
+    stream = getattr(baymax_instance, 'stream', None)
+    stream_args = {"stream_round": stream.new_round()} if stream else {}
+
+    call = trace.AiCall(
+        (trace.ROUTER if is_router else trace.FINAL) + " (fast mode: the providers race)")
+
     def run_provider(provider, models, api_key, key_type):
         if not api_key or not models:
             raise Exception(f"No key or models for {provider}")
         
         # We try models sequentially inside the parallel provider thread
         for model in models:
+            call.trying(provider, model, baymax_instance._whose_key(provider, key_type))
             try:
-                logger.info(f"[Fast] {provider.capitalize()} | {key_type}_KEY | model={model} started")
-                t_start = time.time()
-                res = baymax_instance._call(model, text, max_tokens, task, None, provider, api_key)
+                res = baymax_instance._call(model, text, max_tokens, task, None, provider, api_key, **stream_args)
                 if res:
-                    logger.info(f"[Fast] {provider.capitalize()} SUCCESS | {model} | {time.time()-t_start:.2f}s")
+                    call.won(res)
                     return res
+                call.failed("empty answer", 200)
             except ModelError as e:
-                logger.info(f"[Fast] ERROR | {provider} model_error | {e}")
+                call.failed(e)
                 continue
             except ProviderError as e:
-                logger.info(f"[Fast] ERROR | {provider} provider_error | {e}")
+                call.failed(e)
                 break
+            except Exception as e:
+                call.failed(str(e) or type(e).__name__)
+                raise
         raise Exception(f"All models failed for {provider}")
     
-    for group_idx, group in enumerate(groups):
+    for group in groups:
         futures = []
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=3)
         valid_tasks = 0
@@ -86,7 +92,6 @@ def run_fast_route(
         if valid_tasks == 0:
             continue
             
-        logger.info(f"[Fast] Starting parallel group {group_idx + 1}")
         
         winner_res = None
         for future in concurrent.futures.as_completed(futures):
@@ -94,14 +99,15 @@ def run_fast_route(
                 res = future.result()
                 if res and not winner_res:
                     winner_res = res
+                    baymax_instance.failed = False
                     # Shutdown executor immediately without waiting for others
                     executor.shutdown(wait=False, cancel_futures=True)
-                    logger.info("[Fast] Returning first successful response")
                     return winner_res
             except Exception as e:
                 pass
                 
         # If we got here, all futures in this group failed
-        logger.info(f"[Fast] All providers in group {group_idx + 1} failed")
         
+    call.gave_up()
+    baymax_instance.failed = True
     return "All fast models failed. Please try again later."

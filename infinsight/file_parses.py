@@ -192,7 +192,7 @@ def parse_csv(file_obj) -> tuple[list[dict], dict]:
         import pandas as pd
 
         df = pd.read_csv(file_obj)
-        df.columns = df.columns.str.strip()
+        df.columns = df.columns.astype(str).str.strip()
         metadata = {
             "rows": len(df),
             "columns": list(df.columns),
@@ -261,6 +261,7 @@ def parse_excel(file_obj) -> tuple[list[dict], dict]:
 
         for sheet in sheet_names:
             df = xl.parse(sheet)
+            df.columns = df.columns.astype(str).str.strip()  # headers may be numbers or dates
             metadata[f"sheet_{sheet}_rows"] = len(df)
             metadata[f"sheet_{sheet}_cols"] = list(df.columns)
 
@@ -329,6 +330,9 @@ def parse_pdf(file_obj) -> tuple[list[dict], dict]:
                 })
 
         metadata["extracted_pages"] = len(all_text)
+        if not all_text:
+            # Scanned pages hold only images. No chunks = a clear error for the user.
+            return [], metadata
 
         # Also add a full-doc summary chunk (first 1000 words)
         full_text_preview = " ".join(all_text)[:4000]

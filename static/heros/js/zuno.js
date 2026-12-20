@@ -215,7 +215,7 @@ function updateMusicCardUI(data) {
         zunoAlbumArt.style.backgroundSize = "cover";
         zunoAlbumArt.style.backgroundPosition = "center";
     } else {
-        zunoAlbumArt.style.backgroundImage = "linear-gradient(135deg, #5b7247, #353b30)";
+        zunoAlbumArt.style.backgroundImage = "linear-gradient(135deg, #36603e, #212a21)";
     }
 
     const iconPlay = zunoBtnPlayPause.querySelector(".icon-play");

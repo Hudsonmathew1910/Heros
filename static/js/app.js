@@ -404,7 +404,7 @@ async function handleGoogleSetup() {
       hasExistingApiKeys = false;
       hasGroqKey = false;
       setTimeout(() => {
-        showConfirm('API keys are required to use Hero\'s AI. Would you like to configure them now?',
+        showConfirm('API keys are required to use Heros. Would you like to configure them now?',
           () => openApiKeys(), null, 'Configure Keys', 'Later');
       }, 500);
     } else { showNotification(data.message || 'Setup failed', 'error'); }
@@ -424,7 +424,7 @@ async function checkSession() {
       if (!data.user.has_api_keys) {
         setTimeout(() => {
           showConfirm(
-            'API keys are required to use Hero\'s AI. Would you like to configure them now?',
+            'API keys are required to use Heros. Would you like to configure them now?',
             () => openSettings('apikeys'), null, 'Configure Keys', 'Later'
           );
         }, 3000);
@@ -498,7 +498,7 @@ async function handleSignup() {
       hasGroqKey = false;
       updateFastModeDefault();
       setTimeout(() => {
-        showConfirm('API keys are required to use Hero\'s AI. Would you like to configure them now?',
+        showConfirm('API keys are required to use Heros. Would you like to configure them now?',
           () => openApiKeys(), null, 'Configure Keys', 'Later');
       }, 500);
     } else { showNotification(data.message || 'Signup failed', 'error'); }
@@ -529,7 +529,7 @@ async function handleLogin() {
       updateFastModeDefault();
       if (!data.user.has_api_keys) {
         setTimeout(() => {
-          showConfirm('API keys are required to use Hero\'s AI. Would you like to configure them now?',
+          showConfirm('API keys are required to use Heros. Would you like to configure them now?',
             () => openApiKeys(), null, 'Configure Keys', 'Later');
         }, 500);
       }
@@ -751,7 +751,7 @@ function onModelChange() {
   const select = $('modelSelect'); if (!select) return;
   const newModel = select.value;
   if (newModel === 'ZORVIN') {
-    showConfirm('Download Hero\'s AI for ZORVIN Offline',
+    showConfirm('Download Heros for ZORVIN Offline',
       () => {
         showNotification('Currently in development status', 'info');
         select.value = currentModel;
@@ -998,7 +998,7 @@ function renderMessage(msg) {
   const initials   = (currentUser && isUser) ? currentUser.initials : (isUser ? 'U' : '');
   const avatarHTML = isUser
     ? initials
-    : '<img src="/static/images/Hero_ai.png" width="30" height="30" style="object-fit:contain;display:block;" alt="Heros">';
+    : '<img src="/static/images/heros-face.png" width="30" height="30" style="object-fit:contain;display:block;" alt="Heros">';
 
   let filesHTML = '';
   if (msg.files?.length > 0) {
@@ -1115,7 +1115,7 @@ function showTyping(mode) {
 
   row.innerHTML = `
     <div class="msg-avatar ai">
-      <img src="/static/images/Hero_ai.png" width="30" height="30"
+      <img src="/static/images/heros-face.png" width="30" height="30"
            style="object-fit:contain;display:block;" alt="Heros">
     </div>
     <div class="msg-content ai">

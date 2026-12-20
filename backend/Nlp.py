@@ -130,9 +130,11 @@ def _remove_noise(text: str) -> str:
 
     Removes:
     - Zero-width / invisible Unicode characters
-    - Repeated punctuation (e.g. '???' → '?', '!!!' → '!')
-    - Excessive whitespace (tabs, newlines → single space)
-    - Leading / trailing whitespace
+    - Repeated punctuation (e.g. '???' → '?', '!!!' → '!') in one-line messages
+    - Excessive whitespace (tabs, spaces → single space) in one-line messages
+
+    Multi-line messages keep their spacing: it may be pasted code, a table or a log,
+    where indentation and '...' carry meaning.
     """
     # Normalize Unicode to NFC (canonical composition)
     text = unicodedata.normalize("NFC", text)
@@ -140,19 +142,19 @@ def _remove_noise(text: str) -> str:
     # Remove zero-width and control characters (except newline \n, tab \t)
     text = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]", "", text)
 
-    # Collapse repeated punctuation: '???' → '?', '!!!' → '!'
-    text = re.sub(r"([!?.]){2,}", r"\1", text)
+    if _keeps_layout(text):
+        return text.strip("\r\n").rstrip()
+
+    # Collapse repeated punctuation: '???' → '?', '!!!' → '!' (an ellipsis stays)
+    text = re.sub(r"([!?])[!?]+", r"\1", text)
 
     # Replace multiple spaces / tabs with a single space
-    text = re.sub(r"[ \t]+", " ", text)
+    return re.sub(r"[ \t]+", " ", text).strip()
 
-    # Replace multiple newlines with a single newline
-    text = re.sub(r"\n{3,}", "\n\n", text)
 
-    # Strip leading and trailing whitespace
-    text = text.strip()
-
-    return text
+def _keeps_layout(text: str) -> bool:
+    """True for code and any other text whose line breaks and indentation matter."""
+    return "\n" in text.strip() or "`" in text
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -190,8 +192,10 @@ def _basic_clean(text: str, source: str) -> str:
         text = re.sub(fillers, "", text, flags=re.IGNORECASE)
         text = re.sub(r" {2,}", " ", text).strip()
 
-    # Strip leading/trailing junk punctuation (but keep sentence-end ones)
-    text = re.sub(r"^[\-_=~`•·]+|[\-_=~`•·]+$", "", text).strip()
+    # Strip junk such as "--- hello ---". It must stand apart from the words, so "-5 + 3",
+    # "__init__" and "`code`" are left alone.
+    if not _keeps_layout(text):
+        text = re.sub(r"^[\-_=~•·]{2,}\s+|\s+[\-_=~•·]{2,}$", "", text).strip()
 
     return text
 
@@ -354,7 +358,9 @@ def resolve_mode(preprocessed: PreprocessedInput, current_mode: str) -> str:
     clean_text = preprocessed["clean_text"].lower()
     
     # 1. Explicit user command (Persistent modes beat NLP)
-    persistent_modes = ("coding", "websearch", "Voice Chat", "voice_file", "voice_message", "file_handle", "live_display", "zeno_eco", "search_code", "search_file", "code_file", "search_code_file", "infinsight")
+    persistent_modes = ("coding", "websearch", "Voice Chat", "voice_file", "voice_message", "file_handle", "live_display", "zeno_eco", "zeno_voice", "zeno_shadow", "search_code", "search_file", "code_file", "search_code_file",
+                        "voice_search", "voice_search_file", "voice_code", "voice_code_file", "voice_search_code",
+                        "voice_search_code_file", "infinsight")
     if current_mode in persistent_modes:
         return current_mode
 
@@ -396,7 +402,8 @@ def resolve_mode(preprocessed: PreprocessedInput, current_mode: str) -> str:
     _intent_to_mode: dict[str, str] = {
         "coding":        "coding",
         "web_search":    "websearch",
-        "voice_chat":    "Voice Chat",
+        # Typed greetings stay text: voice mode cuts answers to one or two spoken sentences.
+        "voice_chat":    "text",
         "file_analysis": "file_handle",
         "task":          "text",
         "creative":      "text",

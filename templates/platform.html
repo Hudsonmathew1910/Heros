@@ -16,8 +16,8 @@
 
 <!-- ═══════════ SIDEBAR ═══════════ -->
 <aside class="sidebar pf-sidebar" aria-label="Platform navigation">
-  <div class="sidebar-header" onclick="window.location.href='/landing/'" title="Heros AI">
-    <img src="{% static 'images/Hero_ai.png' %}" alt="" class="brand-logo" />
+  <div class="sidebar-header" onclick="window.location.href='/landing/'" title="Heros">
+    <img src="{% static 'images/heros-face.png' %}" alt="" class="brand-logo" />
     <span class="brand-word">Heros</span><span class="pf-tag">Platform</span>
   </div>
 
@@ -57,7 +57,7 @@
   <nav class="pf-nav">
     <div class="menu-item active" onclick="switchTab('home')"><i class="fa-solid fa-house"></i> <span>Home</span></div>
     <div class="menu-item" onclick="switchTab('chat')"><i class="fa-solid fa-terminal"></i> <span>Playground</span></div>
-    <div class="menu-item" onclick="switchTab('models')"><i class="fa-solid fa-cubes"></i> <span>Models</span></div>
+    <div class="menu-item" onclick="switchTab('models')"><i class="fa-solid fa-cubes"></i> <span>Assistants</span></div>
     <div class="menu-item" onclick="switchTab('apikeys')"><i class="fa-solid fa-key"></i> <span>API Keys</span></div>
     <div class="menu-item" onclick="switchTab('projects')"><i class="fa-solid fa-folder-tree"></i> <span>Projects</span></div>
     <div class="menu-item" onclick="switchTab('usage')"><i class="fa-solid fa-chart-simple"></i> <span>Usage</span></div>
@@ -101,7 +101,7 @@
   <div class="header">
     <div class="header-left">
       <button type="button" class="icon-btn pf-menu-btn" onclick="togglePlatformNav()" aria-label="Menu"><i class="fa-solid fa-bars"></i></button>
-      <img src="{% static 'images/Hero_ai.png' %}" alt="" class="brand-logo header-logo" />
+      <img src="{% static 'images/heros-face.png' %}" alt="" class="brand-logo header-logo" />
       <span id="page-title" class="page-title-text">Home</span>
     </div>
     <div class="header-right">
@@ -162,36 +162,36 @@
 
     <div class="models-showcase-section">
       <div class="models-showcase-header">
-        <h2>Models</h2>
-        <a href="javascript:void(0)" onclick="switchTab('models')" class="sub-link">Compare models <i class="fa-solid fa-arrow-right"></i></a>
+        <h2>Assistants</h2>
+        <a href="javascript:void(0)" onclick="switchTab('models')" class="sub-link">Compare assistants <i class="fa-solid fa-arrow-right"></i></a>
       </div>
       <div class="models-pastel-grid">
         <div class="model-pastel-card" onclick="switchTab('models')">
-          <div class="model-pastel-banner banner-mint"><i class="fa-solid fa-robot"></i></div>
+          <div class="model-pastel-banner banner-mint"><img class="face-icon" src="{% static 'images/heros-face.png' %}" alt="" /></div>
           <div class="model-pastel-body">
             <div class="model-pastel-title">Baymax 4.5</div>
-            <div class="model-pastel-tags"><span class="pastel-tag">Fastest</span><span class="pastel-tag">Intelligent Router</span></div>
+            <div class="model-pastel-tags"><span class="pastel-tag">AI assistant</span><span class="pastel-tag">Fastest</span></div>
           </div>
         </div>
         <div class="model-pastel-card" onclick="switchTab('models')">
           <div class="model-pastel-banner banner-peach"><i class="fa-solid fa-layer-group"></i></div>
           <div class="model-pastel-body">
             <div class="model-pastel-title">Halo 2.0</div>
-            <div class="model-pastel-tags"><span class="pastel-tag">Complex projects</span><span class="pastel-tag">Agents</span></div>
+            <div class="model-pastel-tags"><span class="pastel-tag">AI assistant</span><span class="pastel-tag">Complex projects</span></div>
           </div>
         </div>
         <div class="model-pastel-card" onclick="switchTab('models')">
           <div class="model-pastel-banner banner-cream"><i class="fa-solid fa-window-maximize"></i></div>
           <div class="model-pastel-body">
             <div class="model-pastel-title">Zeno</div>
-            <div class="model-pastel-tags"><span class="pastel-tag">Browser Extension</span><span class="pastel-tag">Everyday tasks</span></div>
+            <div class="model-pastel-tags"><span class="pastel-tag">Browser extension</span><span class="pastel-tag">Everyday tasks</span></div>
           </div>
         </div>
         <div class="model-pastel-card" onclick="switchTab('models')">
           <div class="model-pastel-banner banner-lavender"><i class="fa-solid fa-chart-column"></i></div>
           <div class="model-pastel-body">
             <div class="model-pastel-title">Infinsight <span class="badge-new-pill">New</span></div>
-            <div class="model-pastel-tags"><span class="pastel-tag">Data Analytics</span><span class="pastel-tag">Vector RAG</span></div>
+            <div class="model-pastel-tags"><span class="pastel-tag">Data analyst assistant</span><span class="pastel-tag">Vector RAG</span></div>
           </div>
         </div>
       </div>
@@ -204,11 +204,11 @@
       </div>
       <div class="announcements-list">
         <div class="announcement-item">
-          <div class="announcement-item-top"><strong><i class="fa-solid fa-wand-magic-sparkles"></i> Model Comparison Mode is Live!</strong><span class="announcement-category">New Feature</span></div>
-          <p>Test two models side-by-side in the Chat Playground with real-time latency and token comparisons.</p>
+          <div class="announcement-item-top"><strong><i class="fa-solid fa-wand-magic-sparkles"></i> Comparison Mode is Live!</strong><span class="announcement-category">New Feature</span></div>
+          <p>Test two assistants side-by-side in the Chat Playground with real-time latency and token comparisons.</p>
         </div>
         <div class="announcement-item">
-          <div class="announcement-item-top"><strong><i class="fa-solid fa-rocket"></i> Baymax 4.5 Released</strong><span class="announcement-category">Model Update</span></div>
+          <div class="announcement-item-top"><strong><i class="fa-solid fa-rocket"></i> Baymax 4.5 Released</strong><span class="announcement-category">Assistant Update</span></div>
           <p>Expanded context window to 128k tokens with improved code reasoning and subagent delegation support.</p>
         </div>
         <div class="announcement-item">
@@ -246,27 +246,27 @@
               <button class="pg-sm-btn" onclick="generateSamplePrompt()"><i class="fa-solid fa-wand-magic-sparkles"></i> Generate prompt</button>
               <button class="pg-sm-btn" onclick="openTemplatesModal()"><i class="fa-regular fa-file-lines"></i> Templates</button>
             </div>
-            <textarea id="pg-system-prompt" class="pg-textarea" rows="4" placeholder="Describe desired model behavior (tone, tool usage, response style)"></textarea>
+            <textarea id="pg-system-prompt" class="pg-textarea" rows="4" placeholder="Describe how the assistant should behave (tone, tool usage, response style)"></textarea>
             <button class="pg-add-msg-btn" onclick="focusChatInput()"><span>Add messages to prompt</span><span>+</span></button>
           </div>
         </div>
         <div class="pg-divider"></div>
         <div class="pg-section">
           <div class="pg-section-header" onclick="togglePgSection('model-body', 'model-arrow')">
-            <span class="pg-section-title">Model</span>
+            <span class="pg-section-title">Assistant</span>
             <span id="model-arrow" class="pg-arrow"><i class="fa-solid fa-chevron-up"></i></span>
           </div>
           <div id="model-body" class="pg-section-body pg-model-body">
             <div class="pg-field">
-              <label class="pg-label" for="dev-provider">Model Provider</label>
+              <label class="pg-label" for="dev-provider">Assistant or Provider</label>
               <select id="dev-provider" class="pg-select" onchange="handleProviderChange()">
-                <optgroup label="Default Heros Models">
+                <optgroup label="Heros Assistants">
                   <option value="heros-baymax" selected>Baymax-4.5</option>
                   <option value="heros-infinsight">Infinsight</option>
                   <option value="heros-halo">Halo</option>
                   <option value="heros-zeno">Zeno</option>
                 </optgroup>
-                <optgroup label="Custom Provider Models">
+                <optgroup label="Your Own Provider Keys">
                   <option value="custom-gemini">Gemini</option>
                   <option value="custom-groq">Groq</option>
                   <option value="custom-openrouter">OpenRouter</option>
@@ -274,11 +274,11 @@
               </select>
             </div>
             <div id="dev-model-select-wrapper" class="pg-field" style="display:none">
-              <label class="pg-label" for="dev-model-select">Model Variant</label>
+              <label class="pg-label" for="dev-model-select">Variant</label>
               <select id="dev-model-select" class="pg-select" onchange="handleModelSelectChange()"></select>
             </div>
             <div id="dev-model-input-wrapper" class="pg-field" style="display:none">
-              <label class="pg-label" for="dev-model-input">Custom Model ID</label>
+              <label class="pg-label" for="dev-model-input">Custom Variant ID</label>
               <input type="text" id="dev-model-input" class="pg-input" placeholder="e.g. gemini-3.5-flash" />
             </div>
             <div class="pg-field">
@@ -317,7 +317,7 @@
         <div id="pg-chat-canvas-grid" class="pg-chat-canvas-grid">
           <div class="pg-chat-col" id="pg-chat-col-1">
             <div id="pg-col-header-1" class="pg-col-header" style="display:none">
-              <div><span class="muted">Model A:</span> <span id="compare-model-a-label">Baymax-4.5</span></div>
+              <div><span class="muted">Assistant A:</span> <span id="compare-model-a-label">Baymax-4.5</span></div>
               <span class="pg-badge">Primary</span>
             </div>
             <div id="chat-box" class="pg-chat-box">
@@ -330,15 +330,15 @@
           <div class="pg-chat-col" id="pg-chat-col-2" style="display:none">
             <div class="pg-col-header">
               <div class="pg-col-b">
-                <span class="muted">Model B:</span>
+                <span class="muted">Assistant B:</span>
                 <select id="dev-provider-2" class="pg-select sm" onchange="updateCompareModelLabels()">
-                  <optgroup label="Default Heros Models">
+                  <optgroup label="Heros Assistants">
                     <option value="heros-baymax">Baymax-4.5</option>
                     <option value="heros-infinsight">Infinsight</option>
                     <option value="heros-halo">Halo</option>
                     <option value="heros-zeno">Zeno</option>
                   </optgroup>
-                  <optgroup label="Custom Provider Models">
+                  <optgroup label="Your Own Provider Keys">
                     <option value="custom-gemini" selected>Gemini (gemini-3.6-flash)</option>
                     <option value="custom-groq">Groq (allam-2-7b)</option>
                     <option value="custom-openrouter">OpenRouter (nemotron-3-super)</option>
@@ -350,7 +350,7 @@
             <div id="chat-box-2" class="pg-chat-box">
               <div id="pg-empty-state-2" class="pg-empty-state">
                 <div class="pg-empty-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg></div>
-                <div class="pg-empty-text">Model B response will appear here</div>
+                <div class="pg-empty-text">Assistant B response will appear here</div>
               </div>
             </div>
           </div>
@@ -376,14 +376,14 @@
   <!-- ─────────── MODELS ─────────── -->
   <section id="models" class="content-section">
     <div class="section-intro">
-      <h1>Heros AI Engine &amp; Models Catalog</h1>
-      <p>Overview of production AI models, intelligent routing capabilities, and specialized ecosystem engines.</p>
+      <h1>Heros Assistants Catalog</h1>
+      <p>Baymax and Halo are AI assistants, Infinsight is a data analyst assistant, Zeno is a browser extension, and Zuno is a music assistant.</p>
     </div>
     <div class="card model-hero-card">
       <div class="model-hero-top">
         <div>
-          <div class="model-hero-name"><h2><i class="fa-solid fa-robot"></i> baymax-4.5</h2><span class="badge badge-success">Active Production Router</span></div>
-          <p>Universal multi-provider router model string enforcing optimal routing across Gemini, Groq, and OpenRouter.</p>
+          <div class="model-hero-name"><h2><img class="face-icon" src="{% static 'images/heros-face.png' %}" alt="" /> baymax-4.5</h2><span class="badge badge-success">Active Production Router</span></div>
+          <p>AI assistant that sends each request to the best provider across Gemini, Groq, and OpenRouter.</p>
         </div>
         <button class="btn btn-outline" onclick="switchTab('chat')">Test in Playground <i class="fa-solid fa-arrow-right"></i></button>
       </div>
@@ -393,12 +393,12 @@
         <div><span>Pricing</span><div>Developer Tier (Free Trial)</div></div>
       </div>
     </div>
-    <h2 class="sub-title">Ecosystem Engines</h2>
+    <h2 class="sub-title">More from Heros</h2>
     <div class="grid-2">
-      <div class="card engine-card"><div class="engine-top"><h3><i class="fa-solid fa-star"></i> <span class="icon-halo">halo</span></h3><span class="badge">Not Available</span></div><p>Enterprise task orchestrator designed for multi-step recursive workflows and complex automated operations.</p></div>
-      <div class="card engine-card"><div class="engine-top"><h3><i class="fa-solid fa-bolt"></i> <span class="icon-zeno">zeno</span></h3><span class="badge">Not Available</span></div><p>Chrome browser extension assistant engine for on-page text summarization and context Q&amp;A.</p></div>
-      <div class="card engine-card"><div class="engine-top"><h3><i class="fa-solid fa-music"></i> <span class="icon-zuno">zuno</span></h3><span class="badge">Not Available</span></div><p>Voice assistant engine powering hands-free audio playback and voice interaction experiences.</p></div>
-      <div class="card engine-card"><div class="engine-top"><h3><i class="fa-solid fa-chart-simple"></i> <span class="icon-infinsight">infinsight</span></h3><span class="badge">Not Available</span></div><p>Retrieval-Augmented Generation (RAG) vector engine for structured dataset Q&amp;A and analytics.</p></div>
+      <div class="card engine-card"><div class="engine-top"><h3><i class="fa-solid fa-star"></i> <span class="icon-halo">halo</span></h3><span class="badge">Not Available</span></div><p>AI assistant designed for multi-step recursive workflows and complex automated operations.</p></div>
+      <div class="card engine-card"><div class="engine-top"><h3><i class="fa-solid fa-bolt"></i> <span class="icon-zeno">zeno</span></h3><span class="badge">Not Available</span></div><p>Browser extension for on-page text summarization and context Q&amp;A.</p></div>
+      <div class="card engine-card"><div class="engine-top"><h3><i class="fa-solid fa-music"></i> <span class="icon-zuno">zuno</span></h3><span class="badge">Not Available</span></div><p>Music assistant for hands-free audio playback and voice interaction experiences.</p></div>
+      <div class="card engine-card"><div class="engine-top"><h3><i class="fa-solid fa-chart-simple"></i> <span class="icon-infinsight">infinsight</span></h3><span class="badge">Not Available</span></div><p>Data analyst assistant for structured dataset Q&amp;A and analytics.</p></div>
     </div>
   </section>
 
@@ -437,7 +437,7 @@
           <thead>
             <tr><th>Name</th><th>Project</th><th>Scope</th><th>Environment</th><th>Secret Key</th><th>Created</th><th>Expires</th><th>Last Used</th><th>Spend ($)</th><th>Status</th><th>Action</th></tr>
           </thead>
-          <tbody id="keys-body"></tbody>
+          <tbody id="keys-body" data-skeleton="table"></tbody>
         </table>
       </div>
       <div class="note-box">
@@ -450,7 +450,7 @@
       <div class="card-head">
         <div>
           <h2>External Provider Keys</h2>
-          <p>Save your external keys securely to power fallback models and custom routing.</p>
+          <p>Save your external keys securely to power fallback providers and custom routing.</p>
         </div>
       </div>
       <div class="ext-keys">
@@ -508,14 +508,14 @@
       <div class="table-scroll projects-table-container">
         <table class="projects-table data-table">
           <thead><tr><th>Project</th><th>Keys</th><th>Created</th><th>Monthly Spend</th><th>Billing Tier</th><th>Status</th></tr></thead>
-          <tbody id="projects-table-body"><tr><td colspan="6" class="empty-cell">Loading projects...</td></tr></tbody>
+          <tbody id="projects-table-body" data-skeleton="table"></tbody>
         </table>
       </div>
     </div>
   </section>
 
   <!-- ─────────── USAGE ─────────── -->
-  <section id="usage" class="content-section">
+  <section id="usage" class="content-section is-loading">
     <div class="usage-head">
       <div>
         <h2><i class="fa-solid fa-chart-simple"></i> API Usage &amp; Metrics Dashboard</h2>
@@ -542,26 +542,26 @@
     <div class="grid-2 usage-split">
       <div class="card">
         <div class="card-head compact">
-          <h3><i class="fa-solid fa-chart-simple"></i> Cost &amp; Token Breakdown by Model</h3>
+          <h3><i class="fa-solid fa-chart-simple"></i> Cost &amp; Token Breakdown by Assistant</h3>
           <div class="inline-controls">
             <select id="usage-model-filter" class="pg-select sm" onchange="filterModelBreakdown()">
-              <option value="all">All Models</option>
+              <option value="all">All Assistants</option>
               <option value="baymax-4.5" selected>Baymax-4.5 (Available)</option>
               <option value="halo" disabled>Halo (Coming Soon)</option>
               <option value="zeno" disabled>Zeno (Coming Soon)</option>
               <option value="infinsight" disabled>Infinsight (Coming Soon)</option>
             </select>
-            <span id="usage-model-count" class="badge">1 Active Model</span>
+            <span id="usage-model-count" class="badge">1 Active Assistant</span>
           </div>
         </div>
-        <div id="model-breakdown-list" class="breakdown-list"><div class="empty-cell">No model usage data recorded yet.</div></div>
+        <div id="model-breakdown-list" class="breakdown-list"><div class="empty-cell">No usage data recorded yet.</div></div>
       </div>
       <div class="card">
         <div class="card-head compact">
           <h3><i class="fa-solid fa-bolt"></i> Current Tier &amp; Rate Limits</h3>
           <span id="rate-limit-tier" class="badge badge-accent">Heros 5 Free</span>
         </div>
-        <p class="muted small">Your account rate limits apply per project key across all models.</p>
+        <p class="muted small">Your account rate limits apply per project key across all assistants.</p>
         <div class="limits-list">
           <div><div class="limit-top"><span>Request Limit (RPM)</span><span id="rate-limit-rpm-reset" class="muted">Reset: Every 60s</span></div><strong id="rate-limit-rpm">100 req / min</strong></div>
           <div><div class="limit-top"><span>Token Limit (TPM)</span><span id="rate-limit-tpm-reset" class="muted">Reset: Every 60s</span></div><strong id="rate-limit-tpm">40,000 tokens / min</strong></div>
@@ -578,7 +578,7 @@
           <h3>Total API Requests</h3>
           <select id="usage-key-filter" class="pg-select sm" onchange="renderUsageCharts()"><option value="all">All API Keys</option></select>
         </div>
-        <div id="requests-chart" class="bar-chart">Loading...</div>
+        <div id="requests-chart" class="bar-chart" data-skeleton="chart"></div>
         <div id="requests-x-axis" class="x-axis"></div>
         <div id="requests-legend" class="legend"></div>
       </div>
@@ -592,7 +592,7 @@
 
     <div class="card chart-card">
       <div class="card-head compact"><h3>Token Usage (30 Days)</h3></div>
-      <div id="tokens-chart" class="bar-chart">Loading...</div>
+      <div id="tokens-chart" class="bar-chart" data-skeleton="chart"></div>
       <div id="tokens-x-axis" class="x-axis"></div>
       <div class="legend"><span><span class="sw" style="background:#22d3ee"></span> Prompt Tokens</span><span><span class="sw" style="background:#a78bfa"></span> Completion Tokens</span></div>
     </div>
@@ -608,7 +608,7 @@
       <div class="table-scroll">
         <table class="projects-table data-table">
           <thead><tr><th>Project</th><th>Active Keys</th><th>Requests</th><th>Tokens</th><th>Monthly Spend</th><th>Share of Usage</th></tr></thead>
-          <tbody id="project-usage-table-body"><tr><td colspan="6" class="empty-cell">Loading project usage...</td></tr></tbody>
+          <tbody id="project-usage-table-body" data-skeleton="table"></tbody>
         </table>
       </div>
     </div>
@@ -618,7 +618,7 @@
         <h3 class="card-title">Recent API Requests</h3>
         <div class="table-scroll">
           <table class="data-table">
-            <thead><tr><th>Time</th><th>Model</th><th>Tokens</th><th>Latency</th><th>Cost</th></tr></thead>
+            <thead><tr><th>Time</th><th>Assistant</th><th>Tokens</th><th>Latency</th><th>Cost</th></tr></thead>
             <tbody id="usage-request-logs"><tr><td colspan="5" class="empty-cell">No recent requests</td></tr></tbody>
           </table>
         </div>
@@ -718,11 +718,11 @@
     </div>
     <div id="sett-panel-notifications" class="card sett-panel">
       <h2>Notifications &amp; Preferences</h2>
-      <p class="muted">Choose what emails and alert summaries you receive from Heros AI.</p>
+      <p class="muted">Choose what emails and alert summaries you receive from Heros.</p>
       <div class="check-list">
         <label class="check-row"><input type="checkbox" id="sett-notif-usage" /><div><strong>Daily API Usage Summary</strong><div class="muted small">Receive a daily email digest of API token usage and total requests.</div></div></label>
         <label class="check-row"><input type="checkbox" id="sett-notif-quota" /><div><strong>Rate Limit &amp; Quota Threshold Alerts</strong><div class="muted small">Get notified immediately when API requests approach rate limits or spend caps.</div></div></label>
-        <label class="check-row"><input type="checkbox" id="sett-notif-updates" checked /><div><strong>Product Announcements &amp; Model Releases</strong><div class="muted small">Be the first to know when new models (e.g. Baymax, Halo) or platform features launch.</div></div></label>
+        <label class="check-row"><input type="checkbox" id="sett-notif-updates" checked /><div><strong>Product Announcements &amp; Assistant Releases</strong><div class="muted small">Be the first to know when new assistants (e.g. Baymax, Halo) or platform features launch.</div></div></label>
       </div>
       <div class="card-actions"><button class="btn" onclick="saveSettingsNotifications()">Save Notification Preferences</button></div>
     </div>
@@ -757,13 +757,13 @@
       <div class="help-hero-icon"><i class="fa-solid fa-circle-question"></i></div>
       <div>
         <h2>Help &amp; Developer Support</h2>
-        <p class="muted">Find answers to common questions, explore developer resources, join our community, or contact the Heros AI engineering team directly.</p>
+        <p class="muted">Find answers to common questions, explore developer resources, join our community, or contact the Heros engineering team directly.</p>
       </div>
     </div>
     <div class="grid-4">
       <div class="card help-card"><div class="help-kicker"><i class="fa-solid fa-book"></i> Documentation</div><h3>Guides &amp; Reference</h3><p>Explore full API endpoint schemas, request payloads, and SDK integration guides.</p><button class="btn btn-outline btn-sm" onclick="switchTab('docs_dev')">View Developer Docs →</button></div>
       <div class="card help-card"><div class="help-kicker"><i class="fa-solid fa-message"></i> Developer Community</div><h3>Join the Discussion</h3><p>Report issues on GitHub, or share feedback directly with us.</p><a href="https://github.com/heros-ai" target="_blank" rel="noopener" class="btn btn-outline btn-sm">GitHub</a></div>
-      <div class="card help-card"><div class="help-kicker ok"><i class="fa-solid fa-circle"></i> System Status</div><h3>99.98% Uptime</h3><p>All Heros inference models and Developer API routers are running normally.</p><button class="btn btn-outline btn-sm" onclick="switchTab('home')">Check Health Bar →</button></div>
+      <div class="card help-card"><div class="help-kicker ok"><i class="fa-solid fa-circle"></i> System Status</div><h3>99.98% Uptime</h3><p>All Heros assistants and Developer API routers are running normally.</p><button class="btn btn-outline btn-sm" onclick="switchTab('home')">Check Health Bar →</button></div>
       <div class="card help-card"><div class="help-kicker"><i class="fa-solid fa-envelope"></i> Direct Support</div><h3>Response &lt; 24 Hours</h3><p>Direct email: <strong>huddy1910@gmail.com</strong></p><button class="btn btn-outline btn-sm" onclick="document.getElementById('help-message').focus()">Write Message ↓</button></div>
     </div>
     <div class="card">
@@ -771,7 +771,7 @@
       <div class="faq-list">
         <div class="faq-row"><button onclick="toggleFaq('faq-1')"><span>How do I authenticate API requests with Heros secret keys?</span><span id="faq-1-icon" class="faq-icon"><i class="fa-solid fa-chevron-down"></i></span></button><div id="faq-1" class="faq-answer">Pass your Heros API key in the <code>Authorization</code> header as a Bearer token:<br /><code>Authorization: Bearer sk-hero-xxxxxxxxx</code></div></div>
         <div class="faq-row"><button onclick="toggleFaq('faq-2')"><span>Why am I getting "HTTP 403: Invalid key or unauthorized" when testing keys?</span><span id="faq-2-icon" class="faq-icon"><i class="fa-solid fa-chevron-down"></i></span></button><div id="faq-2" class="faq-answer">This can happen if the provider key is missing, expired, paused, or mistyped. Make sure your provider API key has active credits and that the status in the API Key Management tab is set to Active.</div></div>
-        <div class="faq-row"><button onclick="toggleFaq('faq-3')"><span>What permission scopes are available for Heros secret keys?</span><span id="faq-3-icon" class="faq-icon"><i class="fa-solid fa-chevron-down"></i></span></button><div id="faq-3" class="faq-answer">Heros secret keys support two scopes:<br />• <strong>Full Access:</strong> Full programmatic access to chat completions, model inferences, and all developer endpoints.<br />• <strong>Read-Only:</strong> Restricted to querying API usage, metrics, and model catalog (cannot invoke chat completions).<br /><em>Note: The web Chat Playground is authenticated directly via your developer web session, so no API key is needed to test models in the browser.</em></div></div>
+        <div class="faq-row"><button onclick="toggleFaq('faq-3')"><span>What permission scopes are available for Heros secret keys?</span><span id="faq-3-icon" class="faq-icon"><i class="fa-solid fa-chevron-down"></i></span></button><div id="faq-3" class="faq-answer">Heros secret keys support two scopes:<br />• <strong>Full Access:</strong> Full programmatic access to chat completions, assistants, and all developer endpoints.<br />• <strong>Read-Only:</strong> Restricted to querying API usage, metrics, and the assistants list (cannot invoke chat completions).<br /><em>Note: The web Chat Playground is authenticated directly via your developer web session, so no API key is needed to test assistants in the browser.</em></div></div>
         <div class="faq-row"><button onclick="toggleFaq('faq-4')"><span>How do I request a rate limit upgrade or quota increase?</span><span id="faq-4-icon" class="faq-icon"><i class="fa-solid fa-chevron-down"></i></span></button><div id="faq-4" class="faq-answer">You can request a quota increase directly from the <strong>API Keys</strong> tab by clicking <strong>Request Upgrade</strong>, or select "Quota Increase Request" in the support message form below.</div></div>
       </div>
     </div>
@@ -801,7 +801,7 @@
     <div class="status-hero">
       <div>
         <div class="status-hero-title"><span class="status-dot-healthy big"></span><h1>All Systems Operational</h1></div>
-        <p class="muted">Current status and uptime statistics for Heros AI inference gateways and API services.</p>
+        <p class="muted">Current status and uptime statistics for Heros inference gateways and API services.</p>
       </div>
       <div class="uptime-box"><div class="uptime-num">99.98%</div><div class="muted small">90-Day Uptime</div></div>
     </div>
@@ -827,7 +827,7 @@
     <div class="section-intro row">
       <div>
         <h1>Heros Platform Documentation</h1>
-        <p>Production-grade AI Assistant Platform &amp; Multi-Model Inference Infrastructure</p>
+        <p>Production-grade AI Assistant Platform &amp; Multi-Provider Infrastructure</p>
       </div>
       <div class="intro-actions">
         <a href="https://github.com/Hudsonmathew1910/Hero-s-AI" target="_blank" rel="noopener" class="btn btn-outline btn-sm">GitHub Repository</a>
@@ -837,11 +837,11 @@
     <div class="card prose">
       <h2>Overview &amp; Platform Vision</h2>
       <p><strong>Heros</strong> is a production-grade AI assistant platform designed to help users chat, analyze complex files, search the web in real-time, manage voice interactions, and work with AI-powered workflows in a secure, reliable environment.</p>
-      <p>Built on Django and PostgreSQL, Heros combines multiple state-of-the-art AI providers—including <strong>Gemini</strong>, <strong>OpenRouter</strong>, and <strong>Groq</strong>—using an intelligent routing engine named <strong>Baymax</strong>. This architecture ensures high availability, automatic fallback, low latency, and continuous uptime even if an upstream provider experiences rate limits or service degradation.</p>
+      <p>Built on Django and PostgreSQL, Heros combines multiple state-of-the-art AI providers—including <strong>Gemini</strong>, <strong>OpenRouter</strong>, and <strong>Groq</strong>—through an AI assistant named <strong>Baymax</strong>. This architecture ensures high availability, automatic fallback, low latency, and continuous uptime even if an upstream provider experiences rate limits or service degradation.</p>
     </div>
     <h2 class="sub-title">What Heros Does</h2>
     <div class="grid-3">
-      <div class="card mini-card"><div class="mini-title"><i class="fa-solid fa-brain"></i> Smart AI Chat</div><p>Multi-model routing with intelligent intent recognition to choose the optimal LLM for every query.</p></div>
+      <div class="card mini-card"><div class="mini-title"><i class="fa-solid fa-brain"></i> Smart AI Chat</div><p>Multi-provider routing with intelligent intent recognition to choose the best provider for every query.</p></div>
       <div class="card mini-card"><div class="mini-title"><i class="fa-solid fa-file-lines"></i> Document Analysis</div><p>Extract, analyze, and question PDF, DOCX, TXT, images, and structured datasets effortlessly.</p></div>
       <div class="card mini-card"><div class="mini-title"><i class="fa-solid fa-globe"></i> Web Research</div><p>Real-time search and web synthesis to provide grounded, up-to-date answers for news and research.</p></div>
       <div class="card mini-card"><div class="mini-title"><i class="fa-solid fa-microphone"></i> Voice &amp; Audio</div><p>Integrated Text-to-Speech (TTS) and Whisper speech transcription for hands-free voice interactions.</p></div>
@@ -851,11 +851,11 @@
     <div class="card prose">
       <h2>Core System Components</h2>
       <div class="component-list">
-        <div><h3><i class="fa-solid fa-robot"></i> Baymax — Intelligent Router</h3><p>Baymax is the central routing engine of Heros. It evaluates user prompts, identifies task intent (general chat, coding, file analysis, web search, voice), and routes requests to the best available provider (Gemini, OpenRouter, Groq) with zero manual configuration.</p></div>
-        <div><h3><i class="fa-solid fa-star"></i> Halo — Task Orchestrator</h3><p>Halo handles complex, multi-step tasks requiring coordinated AI execution, recursive tool calls, and background workflow execution.</p></div>
+        <div><h3><img class="face-icon" src="{% static 'images/heros-face.png' %}" alt="" /> Baymax — AI Assistant</h3><p>Baymax is the main AI assistant of Heros. It evaluates user prompts, identifies task intent (general chat, coding, file analysis, web search, voice), and routes requests to the best available provider (Gemini, OpenRouter, Groq) with zero manual configuration.</p></div>
+        <div><h3><i class="fa-solid fa-star"></i> Halo — AI Assistant</h3><p>Halo handles complex, multi-step tasks requiring coordinated AI execution, recursive tool calls, and background workflow execution.</p></div>
         <div><h3><i class="fa-solid fa-bolt"></i> Zeno — Browser Extension</h3><p>Zeno brings Heros directly into your web browser, allowing text summarization, webpage Q&amp;A, and quick AI prompts without leaving your current page.</p></div>
-        <div><h3><i class="fa-solid fa-music"></i> Zuno — Voice &amp; Music Experience</h3><p>Zuno powers voice-driven music requests, audio playback, and hands-free assistant operations.</p></div>
-        <div><h3><i class="fa-solid fa-chart-simple"></i> Infinsight — Dataset RAG Engine</h3><p>Infinsight enables vector search and retrieval-augmented generation for uploaded CSVs, spreadsheets, and enterprise knowledge bases.</p></div>
+        <div><h3><i class="fa-solid fa-music"></i> Zuno — Music Assistant</h3><p>Zuno powers voice-driven music requests, audio playback, and hands-free assistant operations.</p></div>
+        <div><h3><i class="fa-solid fa-chart-simple"></i> Infinsight — Data Analyst Assistant</h3><p>Infinsight enables vector search and retrieval-augmented generation for uploaded CSVs, spreadsheets, and enterprise knowledge bases.</p></div>
       </div>
     </div>
     <div class="card prose">
@@ -882,7 +882,7 @@
   <section id="docs_dev" class="content-section">
     <div class="section-intro">
       <h1>Developer API Reference</h1>
-      <p>Integrate Heros AI chat, search, voice transcription, and TTS endpoints using standard HTTP requests or the official OpenAI SDK.</p>
+      <p>Integrate Heros chat, search, voice transcription, and TTS endpoints using standard HTTP requests or the official OpenAI SDK.</p>
     </div>
     <div class="card">
       <h2>Authentication &amp; Production Base URL</h2>
@@ -894,13 +894,13 @@
       <div class="base-url"><strong>API Base URL:</strong> <code>https://hero-s-ai.alwaysdata.net/api/v1</code></div>
     </div>
     <div class="card">
-      <h2>Heros AI Engines &amp; Model Routing Strings</h2>
+      <h2>Heros Assistants &amp; API Names</h2>
       <div class="route-list">
-        <div class="route-row"><div><code>baymax-4.5</code><span>(Active Router) Production AI router. Intelligently routes queries across Gemini, Groq, and OpenRouter.</span></div><span class="badge badge-success">Production Ready</span></div>
-        <div class="route-row"><div><code>halo</code><span>Enterprise task orchestrator for multi-step recursive operations.</span></div><span class="badge">Not Available</span></div>
-        <div class="route-row"><div><code>zeno</code><span>Browser extension AI engine for web page summarization &amp; context Q&amp;A.</span></div><span class="badge">Not Available</span></div>
-        <div class="route-row"><div><code>zuno</code><span>Voice assistant &amp; music interaction experience engine.</span></div><span class="badge">Not Available</span></div>
-        <div class="route-row"><div><code>infinsight</code><span>RAG vector search &amp; structured dataset analytics engine.</span></div><span class="badge">Not Available</span></div>
+        <div class="route-row"><div><code>baymax-4.5</code><span>(Active) AI assistant. Intelligently routes queries across Gemini, Groq, and OpenRouter.</span></div><span class="badge badge-success">Production Ready</span></div>
+        <div class="route-row"><div><code>halo</code><span>AI assistant for multi-step recursive operations.</span></div><span class="badge">Not Available</span></div>
+        <div class="route-row"><div><code>zeno</code><span>Browser extension for web page summarization &amp; context Q&amp;A.</span></div><span class="badge">Not Available</span></div>
+        <div class="route-row"><div><code>zuno</code><span>Music assistant with voice control.</span></div><span class="badge">Not Available</span></div>
+        <div class="route-row"><div><code>infinsight</code><span>Data analyst assistant for structured datasets.</span></div><span class="badge">Not Available</span></div>
       </div>
     </div>
     <div class="section-intro sm">
@@ -1188,7 +1188,7 @@ console.log("Tokens Billed Today:", telemetry.today_usage.total_tokens);</pre>
         <table class="data-table">
           <thead><tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr></thead>
           <tbody>
-            <tr><td><code>model</code></td><td>string</td><td>Yes</td><td>Supported model string e.g. <code>baymax-4.5</code></td></tr>
+            <tr><td><code>model</code></td><td>string</td><td>Yes</td><td>Name of the assistant, e.g. <code>baymax-4.5</code></td></tr>
             <tr><td><code>messages</code></td><td>array</td><td>Yes</td><td>List of message objects <code>[{"role": "user", "content": "..."}]</code></td></tr>
             <tr><td><code>temperature</code></td><td>float</td><td>No</td><td>Sampling temperature between 0.0 and 2.0 (default 0.7)</td></tr>
             <tr><td><code>extra_body.search</code></td><td>boolean</td><td>No</td><td><code>True</code> to trigger real-time web retrieval grounding</td></tr>
@@ -1205,8 +1205,8 @@ console.log("Tokens Billed Today:", telemetry.today_usage.total_tokens);</pre>
       <p>Manage your API data retention policies, execute log purges, and manage zero-training privacy controls.</p>
     </div>
     <div class="card">
-      <h2><i class="fa-solid fa-shield-halved"></i> Zero Model Training Commitment</h2>
-      <p class="muted">Heros AI enforces a strict zero-training commitment for developer payload data. Your API request prompts, completion responses, uploaded documents, and playground inputs are <strong>never used to train</strong> foundational AI models or third-party provider models.</p>
+      <h2><i class="fa-solid fa-shield-halved"></i> Zero AI Training Commitment</h2>
+      <p class="muted">Heros enforces a strict zero-training commitment for developer payload data. Your API request prompts, completion responses, uploaded documents, and playground inputs are <strong>never used to train</strong> any AI, ours or a third-party provider's.</p>
       <div class="pill-row"><span class="check-pill">✓ No Prompt Retention for Training</span><span class="check-pill">✓ Isolated Tenant Workspaces</span><span class="check-pill">✓ Encrypted Ephemeral Sessions</span></div>
     </div>
     <div class="card">
@@ -1354,7 +1354,7 @@ console.log("Tokens Billed Today:", telemetry.today_usage.total_tokens);</pre>
 <div class="modal-overlay" id="templates-modal-overlay" onclick="if(event.target===this)closeTemplatesModal()">
   <div class="modal modal-panel pf-modal">
     <h3>Select System Prompt Template</h3>
-    <p>Choose a pre-configured role instruction for your model:</p>
+    <p>Choose a pre-configured role instruction for your assistant:</p>
     <div class="template-grid">
       <div class="card template-card" onclick="applyPromptTemplate('software_architect')"><strong><i class="fa-solid fa-wrench"></i> Software Architect &amp; Mentor</strong><p>Produces clean, production-ready code with step-by-step architectural breakdown.</p></div>
       <div class="card template-card" onclick="applyPromptTemplate('web_researcher')"><strong><i class="fa-solid fa-magnifying-glass"></i> Live Web Researcher</strong><p>Synthesizes real-time facts into structured summaries with citations.</p></div>
@@ -1369,7 +1369,7 @@ console.log("Tokens Billed Today:", telemetry.today_usage.total_tokens);</pre>
   <div class="custom-alert-box modal-panel" id="custom-alert-box">
     <div class="custom-alert-header">
       <div class="custom-alert-icon" id="custom-alert-icon"><i class="fa-solid fa-circle-info"></i></div>
-      <div class="custom-alert-title" id="custom-alert-title">Heros AI</div>
+      <div class="custom-alert-title" id="custom-alert-title">Heros</div>
     </div>
     <div class="custom-alert-body" id="custom-alert-message">Alert message...</div>
     <div class="custom-alert-actions"><button class="custom-alert-btn btn" id="custom-alert-close-btn" onclick="closeCustomAlert()">OK</button></div>

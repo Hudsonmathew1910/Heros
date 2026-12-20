@@ -4,6 +4,7 @@ from django.utils import timezone
 import hashlib
 import json
 import time
+from backend import trace
 from backend.models import DeveloperApiKey, Api, Setting
 from backend.encryption import decrypt_api_key
 from backend.hero_model import Baymax
@@ -118,7 +119,15 @@ def authenticate_developer_key(request, required_scope="full", endpoint="/api/v1
     return dev_key, dev_key.user, None
 
 
+def _text_of(content) -> str:
+    """Message text. OpenAI clients may send a list of parts instead of a string."""
+    if isinstance(content, list):
+        return "\n".join(str(p.get("text") or "") for p in content if isinstance(p, dict) and p.get("type") == "text")
+    return "" if content is None else str(content)
+
+
 @csrf_exempt
+@trace.traced("DEVELOPER API")
 def developer_chat_completions(request):
     t0 = time.time()
     if request.method != "POST":
@@ -132,7 +141,9 @@ def developer_chat_completions(request):
     # 2. Parse Request Body Early for logging context
     try:
         data = json.loads(request.body)
-    except json.JSONDecodeError:
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
         return _error_response("Invalid JSON", 400, user=user, dev_key=dev_key, request=request)
         
     model_input = data.get("model", "baymax-4.5")
@@ -142,14 +153,14 @@ def developer_chat_completions(request):
     ALLOWED_MODELS = ["baymax-4.5", "baymax"]
 
     if model_raw in NOT_AVAILABLE_MODELS:
-        return _error_response(f"Model '{model_raw}' is currently not available.", 400, user=user, dev_key=dev_key, request=request, model=model_raw)
+        return _error_response(f"'{model_raw}' is currently not available.", 400, user=user, dev_key=dev_key, request=request, model=model_raw)
 
     if model_raw not in ALLOWED_MODELS:
         return _error_response(f"Invalid model: '{model_input}'. Allowed active model is 'baymax-4.5'.", 400, user=user, dev_key=dev_key, request=request, model=model_raw)
 
     model = "baymax-4.5"
-    messages = data.get("messages", [])
-    req_type = data.get("type", "text").lower()
+    messages = data.get("messages") or []
+    req_type = str(data.get("type") or "text").lower()
     allow_search = bool(data.get("search", False))
     stream = bool(data.get("stream", False))
     
@@ -164,6 +175,8 @@ def developer_chat_completions(request):
             err_resp[h_k] = h_v
         return err_resp
 
+    if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):
+        return _error_response("messages must be an array of {role, content} objects", 400, user=user, dev_key=dev_key, request=request, model=model)
     if not messages:
         return _error_response("Messages array is required", 400, user=user, dev_key=dev_key, request=request, model=model)
         
@@ -184,7 +197,7 @@ def developer_chat_completions(request):
     
     for idx, msg in enumerate(messages):
         role = msg.get("role", "user")
-        content = msg.get("content", "")
+        content = _text_of(msg.get("content"))
         if role == "system":
             dev_system_msg += content + "\n"
         elif idx == len(messages) - 1 and role == "user":
@@ -192,6 +205,10 @@ def developer_chat_completions(request):
         else:
             chat_history.append({"role": role, "content": content})
 
+    if not current_message.strip():
+        return _error_response("The last message must have role 'user' and some text", 400, user=user, dev_key=dev_key, request=request, model=model)
+
+    trace.received(model, req_type, Turned_on="web search" if allow_search else None)
     reply = ""
     audio_b64 = None
 
@@ -220,7 +237,11 @@ def developer_chat_completions(request):
                 dev_system_msg=dev_system_msg.strip()
             )
             
-            if req_type == "voice" and reply:
+            if not reply or reply.startswith("All models failed") or reply == "Something went wrong. Please try again later.":
+                latency_ms = int((time.time() - t0) * 1000)
+                return _error_response("No model could answer right now. Please try again shortly.", 503, user=user, dev_key=dev_key, request=request, model=model, latency_ms=latency_ms)
+
+            if req_type == "voice":
                 try:
                     from gtts import gTTS
                     import io

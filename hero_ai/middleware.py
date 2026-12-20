@@ -1,8 +1,11 @@
 import logging
 import time
-from django.http import JsonResponse
+from django.core.exceptions import PermissionDenied, SuspiciousOperation
+from django.http import Http404, JsonResponse
+from django_ratelimit.exceptions import Ratelimited
 
 logger = logging.getLogger('django.request')
+metrics_logger = logging.getLogger('hero_ai.metrics')      # only in logs/hero_ai.log, not on the console
 
 class RequestSizeLimitMiddleware:
     """
@@ -21,20 +24,30 @@ class RequestSizeLimitMiddleware:
 
 class GlobalExceptionHandlerMiddleware:
     """
-    Catches unhandled exceptions, logs them, and returns a safe 500 error.
+    Turns an unhandled view error on an API path into safe JSON.
+    Pages keep Django's own error pages. (Django converts view errors to responses before
+    __call__ could catch them, so this must be process_exception.)
     """
+    API_PREFIXES = ('/api/', '/infinsight/', '/zuno/')
+
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
-        try:
-            return self.get_response(request)
-        except Exception as e:
-            logger.error("Unhandled Exception: %s", str(e), exc_info=True, extra={
-                'status_code': 500,
-                'request': request
-            })
-            return JsonResponse({'status': 'fail', 'message': 'Something went wrong. Please try again later.'}, status=500)
+        return self.get_response(request)
+
+    def process_exception(self, request, exception):
+        if not request.path.startswith(self.API_PREFIXES):
+            return None
+        if isinstance(exception, Ratelimited):
+            return JsonResponse(
+                {'status': 'fail', 'message': 'Too many requests. Please wait a minute and try again.'}, status=429)
+        if isinstance(exception, (Http404, PermissionDenied, SuspiciousOperation)):
+            return None
+        logger.error("Unhandled Exception: %s", exception, exc_info=exception,
+                     extra={'status_code': 500, 'request': request})
+        return JsonResponse(
+            {'status': 'fail', 'message': 'Something went wrong. Please try again later.'}, status=500)
 
 class RequestMetricsMiddleware:
     """
@@ -50,7 +63,7 @@ class RequestMetricsMiddleware:
         
         # Log response metrics
         if not request.path.startswith('/static/'):
-            logger.info("Response metrics | path=%s | method=%s | status=%s | duration=%.3fs",
-                        request.path, request.method, response.status_code, duration)
+            metrics_logger.info("Response metrics | path=%s | method=%s | status=%s | duration=%.3fs",
+                                request.path, request.method, response.status_code, duration)
         
         return response

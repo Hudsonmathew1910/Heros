@@ -8,10 +8,12 @@
 {% block app_head %}
   <meta name="csrf-token" content="{{ csrf_token }}" />
   <link rel="stylesheet" href="{% static 'heros/css/infinsight.css' %}" />
+  <link rel="stylesheet" href="{% static 'heros/css/settings.css' %}" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 {% endblock %}
 
 {# ───────────────────────── Sidebar ───────────────────────── #}
+
 {% block sidebar_primary %}
   <button type="button" class="sb-item primary-action" onclick="handleUploadClick()" data-tip="New analysis" data-tip-pos="right">
     <i class="fa-solid fa-plus"></i><span class="sb-label">New analysis</span>
@@ -49,7 +51,8 @@
 
   <div class="sb-section-label">Your datasets</div>
   <div class="ins-sessions-list" id="sessionsList">
-    <div class="ins-sessions-empty" id="sessionsEmpty">
+    <div id="sessionsSkeleton" data-skeleton="list"></div>
+    <div class="ins-sessions-empty" id="sessionsEmpty" style="display:none">
       <i class="fa-regular fa-folder-open"></i>
       <p>No datasets yet.<br />Upload a file to start analyzing.</p>
     </div>
@@ -58,7 +61,7 @@
 
 {% block sidebar_footer %}
   {% csrf_token %}
-  <div id="authArea" class="ins-auth-area"></div>
+  <div id="authArea" class="ins-auth-area" data-skeleton="user"></div>
 {% endblock %}
 
 {# ───────────────────────── Main ───────────────────────── #}
@@ -102,6 +105,7 @@
         <div class="ins-drop-text"><span class="primary">Click to upload</span> or drag and drop</div>
         <div class="ins-drop-hint" id="welcomeDropHint">CSV, Excel, or PDF (max. 20MB)</div>
       </div>
+      <p class="ins-privacy-note"><i class="fa-solid fa-shield-halved"></i><span data-privacy-note></span></p>
 
       <div class="ins-capabilities">
         <div class="ins-cap-card">
@@ -125,7 +129,7 @@
     <div class="ins-input-wrap">
       <div class="ins-input-box">
         <a href="{% url 'home' %}" class="ins-home-btn" title="Go to Heros" aria-label="Go to Heros">
-          <img src="{% static 'images/Hero_ai.png' %}" alt="Heros" />
+          <img src="{% static 'images/heros-face.png' %}" alt="Heros" />
         </a>
         <textarea class="ins-textarea" id="insInput" placeholder="Ask anything about your data…" rows="1"
           onkeydown="handleInsKey(event)" oninput="insAutoResize(this); insToggleSend()"
@@ -135,7 +139,7 @@
           <i class="fa-solid fa-arrow-up"></i>
         </button>
       </div>
-      <div class="ins-hint">Infinsight answers from your file's data only — powered by Heros + Pinecone RAG</div>
+      <div class="ins-hint">Type <b>/</b> for analysis skills · Infinsight answers from your file's data only</div>
     </div>
   </section>
 {% endblock %}
@@ -218,7 +222,7 @@
       <div class="modal-body">
         <div class="ins-info-box">
           <i class="fa-solid fa-shield-halved"></i>
-          <span>Your data is processed securely. Files are stored encrypted and vectors are namespaced to your account only.</span>
+          <span data-privacy-note></span>
         </div>
         <div class="ins-file-drop" id="insFileDrop" onclick="document.getElementById('insFileInput').click()"
           ondragover="handleModalDrag(event)" ondrop="handleModalDrop(event)" ondragleave="this.classList.remove('drag-over')">
@@ -244,9 +248,12 @@
     </div>
   </div>
 
+  {% include "partials/infinsight_settings.html" %}
+
   <div class="ins-notif" id="insNotif" role="status"></div>
 {% endblock %}
 
 {% block scripts %}
   <script src="{% static 'heros/js/infinsight.js' %}"></script>
+  <script src="{% static 'heros/js/infinsight-settings.js' %}"></script>
 {% endblock %}

@@ -60,6 +60,7 @@ Thumbs.db
 
 # ── Mypy / Type Checking ──────────────────────────────────────────────────────
 .mypy_cache/
+.ruff_cache/
 .dmypy.json
 dmypy.json
 

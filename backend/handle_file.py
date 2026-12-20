@@ -1,6 +1,9 @@
 import os
 import re
+import time
 import traceback
+
+from backend import trace
 
 
 class FileHandler:
@@ -13,6 +16,8 @@ class FileHandler:
     def process_multiple_files(self, files_info: list[tuple[str, str]], user_query: str) -> str:
         """Process multiple files in a single LLM request. files_info is a list of (file_path, file_name)."""
         combined_text = []
+        readable = 0
+        trace.step("READING FILES", Files=len(files_info))
         try:
             for file_path, file_name in files_info:
                 if not os.path.exists(file_path):
@@ -24,16 +29,21 @@ class FileHandler:
                     combined_text.append(f"Error: Unsupported file format for {file_name}.")
                     continue
 
+                started = time.monotonic()
                 raw_text = self._extract_text(file_path, file_type)
+                trace.line(f"{file_type.upper()} | {trace.private(file_name)} | {len(raw_text or ''):,} characters read | "
+                           f"{time.monotonic() - started:.2f}s")
                 if not raw_text or not raw_text.strip():
                     combined_text.append(f"Error: Could not extract readable text from {file_name}.")
                     continue
 
                 cleaned_text = self._clean_text(raw_text)
+                readable += 1
                 combined_text.append(f"--- DOCUMENT: {file_name} ---\n{cleaned_text}\n--- END OF {file_name} ---")
 
-            if not combined_text:
-                return "Error: Could not extract text from any of the provided files."
+            if not readable:
+                # Nothing to analyse: tell the user instead of asking the model about an error text.
+                return "\n\n".join(combined_text) or "Error: Could not extract text from any of the provided files."
 
             final_text = "\n\n".join(combined_text)
 
@@ -116,8 +126,12 @@ class FileHandler:
         try:
             import docx
             doc = docx.Document(file_path)
-            for para in doc.paragraphs:
-                text_content.append(para.text)
+            for block in doc.iter_inner_content():      # paragraphs and tables, in page order
+                if hasattr(block, "rows"):
+                    for row in block.rows:
+                        text_content.append(" | ".join(cell.text.strip() for cell in row.cells))
+                else:
+                    text_content.append(block.text)
         except ImportError:
             return "Error: python-docx is not installed. Please install it via pip."
         except Exception as e:
@@ -143,10 +157,11 @@ class FileHandler:
         """Remove excess whitespace, noise characters, and consecutive blank lines."""
         if not text:
             return ""
-        cleaned = re.sub(r'\n{3,}', '\n\n', text)
-        cleaned = re.sub(r'[ \t]+', ' ', cleaned)
-        cleaned = re.sub(r'[^\w\s\-\.,?!:;\'"()\[\]{}@*#%/+=\\]', '', cleaned)
-        return cleaned.strip()
+        # Only invisible control characters are noise. Symbols ($ < > & ₹ `), other scripts and
+        # indentation are content.
+        cleaned = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', text.replace('\r\n', '\n'))
+        cleaned = re.sub(r'\n{3,}', '\n\n', cleaned)
+        return cleaned.strip('\n').rstrip()
 
     def _route_to_model(self, file_content: str, user_query: str, intent: str) -> str:
         """Format the extracted content and send it to the AI model for analysis."""

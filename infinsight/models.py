@@ -23,7 +23,10 @@ class UploadedFile(models.Model):
     # user is NULL for guest (non-login) uploads; anon_key then identifies the guest.
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="infinsight_files", null=True, blank=True)
     anon_key = models.CharField(max_length=64, blank=True, default="", db_index=True)
-    file = models.FileField(upload_to="infinsight/uploads/%Y/%m/%d/")
+    # Uploads from before the files were kept in the database are on disk here (see stored_files.py)
+    file = models.FileField(upload_to="infinsight/uploads/%Y/%m/%d/", blank=True)
+    data = models.BinaryField(null=True)                    # the file, compressed and encrypted
+    stored = models.PositiveIntegerField(default=0)         # how many bytes `data` takes
     original_filename = models.CharField(max_length=255)
     file_type = models.CharField(max_length=10, choices=FILE_TYPE_CHOICES)
     file_size = models.PositiveBigIntegerField(help_text="Size in bytes")
@@ -102,3 +105,21 @@ class ChatMessage(models.Model):
 
     def __str__(self):
         return f"[{self.session.session_name}] {self.user_message[:60]}"
+
+
+class AnalysisSkill(models.Model):
+    """A skill a user added to Infinsight: their own file, or a copy of a skill from the Heros chat."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="analysis_skills")
+    name = models.CharField(max_length=64)
+    description = models.CharField(max_length=1024)
+    instructions = models.TextField()
+    from_chat = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ("user", "name")
+
+    def __str__(self):
+        return f"/{self.name} - {self.user.name}"

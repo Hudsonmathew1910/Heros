@@ -1,12 +1,14 @@
 import json
+from urllib.parse import quote_plus
 import os
+import time
 from django.shortcuts import render, redirect
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from groq import Groq
 from ytmusicapi import YTMusic
 from backend.hero_model import Baymax
-from backend import llm_registry
+from backend import llm_registry, trace
 
 def get_groq_client(request):
     """Resolve the Groq API key dynamically from the database for the authenticated user."""
@@ -46,7 +48,7 @@ def index(request):
     """Render the Zuno AI Music Assistant frontend."""
     # Require authentication to view the Zuno page
     if not request.session.get('user_id'):
-        return redirect('/')
+        return redirect('/?login=zuno')         # the home page says why and opens the sign-in dialog
 
     # Check if the user has a Groq API key configured
     groq_client = get_groq_client(request)
@@ -56,7 +58,18 @@ def index(request):
     return render(request, 'zuno/zuno.html', context)
 
 
+def _search_songs(ytmusic, query):
+    started = time.monotonic()
+    results = ytmusic.search(query, filter="songs")
+    seconds = time.monotonic() - started
+    trace.step("SEARCHING YOUTUBE MUSIC", Found=f"{len(results)} songs", First=trace.private(results[0].get("title")) if results else None,
+               Time=f"{seconds:.2f}s")
+    trace.tool_done("YouTube Music", seconds)
+    return results
+
+
 @csrf_exempt
+@trace.traced("ZUNO")
 def process_audio(request):
     """Process voice transcription, extract intent via Groq, and execute."""
     if request.method != 'POST':
@@ -77,6 +90,8 @@ def process_audio(request):
         if not text:
             return JsonResponse({"error": "No text provided"}, status=400)
 
+        trace.received("Zuno", "music command", Plays_on="YouTube" if data.get('platform') == "youtube" else "YouTube Music")
+
         # 1. Intent Routing with Groq
         system_prompt = (
             "You are an AI music assistant. Extract the user's intent and query from the given text. "
@@ -92,7 +107,9 @@ def process_audio(request):
 
         response_content = None
         errors = []
+        call = trace.AiCall("what to play or search", Will_try=" > ".join(models_to_try))
         for model_name in models_to_try:
+            call.trying("groq", model_name, "user key")
             try:
                 completion = groq_client.chat.completions.create(
                     model=model_name,
@@ -104,19 +121,22 @@ def process_audio(request):
                     response_format={"type": "json_object"}
                 )
                 response_content = completion.choices[0].message.content
+                call.won(response_content or "")
                 break  # Stop if successful
             except Exception as e:
+                call.failed(e)
                 errors.append(f"{model_name}: {str(e)}")
                 continue
 
         if not response_content:
+            call.gave_up()
             return JsonResponse({"error": "All models failed", "details": errors}, status=500)
 
         intent_data = json.loads(response_content)
 
         intent = intent_data.get("intent")
         query = intent_data.get("query")
-        print(f"[Zuno] Status -> Intent: {intent} | Query: {query}")
+        trace.step("AI UNDERSTOOD", Intent=intent, Query=trace.private(query))
 
         if not intent or not query:
             return JsonResponse({"error": "Failed to parse intent or query."}, status=500)
@@ -128,7 +148,7 @@ def process_audio(request):
             try:
                 import webbrowser
                 ytmusic = YTMusic()
-                results = ytmusic.search(query, filter="songs")
+                results = _search_songs(ytmusic, query)
 
                 if results and len(results) > 0:
                     video_id = results[0].get("videoId")
@@ -147,7 +167,7 @@ def process_audio(request):
 
                 # Fallback if ytmusic fails to find a videoId
                 if platform == "youtube":
-                    fallback_url = f"https://www.youtube.com/results?search_query={query}+official+audio"
+                    fallback_url = f"https://www.youtube.com/results?search_query={quote_plus(query + ' official audio')}"
                 else:
                     fallback_url = f"https://music.youtube.com/search?q={query}"
                     
@@ -163,7 +183,7 @@ def process_audio(request):
         elif intent == "search_artist":
             try:
                 ytmusic = YTMusic()
-                results = ytmusic.search(query, filter="songs")
+                results = _search_songs(ytmusic, query)
 
                 # Extract top 5
                 top_5 = []

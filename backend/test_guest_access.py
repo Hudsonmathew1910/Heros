@@ -114,7 +114,7 @@ class MainChatLoggedInTests(TransactionTestCase):
 
 
 
-def fake_query(session, msg, key, history):
+def fake_query(session, msg, key, history, skills=""):
     yield {"type": "final", "reply": "answer", "model": "m", "sources": [], "error": None}
 
 

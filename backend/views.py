@@ -17,14 +17,19 @@ Changes from original:
 """
 
 import logging
+import io
 import json
+import os
 import re
+import secrets
 import time
+from urllib.parse import quote_plus, urlencode
 import requests
 import traceback
+import uuid
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from functools import wraps
 
 from django.shortcuts import render, redirect
@@ -32,17 +37,24 @@ from django.http import JsonResponse, HttpResponse
 from django.contrib.auth.hashers import make_password, check_password
 from django.conf import settings as django_settings
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 
 from django.db import connections, close_old_connections
 from django.core.cache import cache
-from .models import User, Api, Chat, Setting, ChatSession
+from django.core.exceptions import ValidationError
+from .models import User, Api, Chat, Setting, ChatSession, ExternalProviderKeys, UserMcpServer, UserSkill
 from .encryption import encrypt_api_key, decrypt_api_key
 from .hero_model import Baymax
 from .Nlp import preprocess, resolve_mode
-from .utils import safe_error_response
+from . import chat_files, make_files, memory, skill_files, trace
+from .connectors import CONNECTORS
+from .mcp_servers import PRESETS, McpServer
+from .toolbox import Toolbox, split_mentions
+from .streaming import stream_response
+from .utils import clean_title, safe_error_response
 from . import llm_registry
 from .usage_tracker import (
-    GUEST_CHAT_LIMIT, get_guest_ip, guest_remaining, guest_consume,
+    GUEST_CHAT_LIMIT, get_guest_id, get_guest_ip, guest_remaining, guest_consume,
 )
 
 # ---------------------------------------------------------------------------
@@ -51,6 +63,8 @@ from .usage_tracker import (
 logger = logging.getLogger("hero_ai.views")
 
 # Modes a non-logged-in guest may use on /api/chat (plain conversation only).
+HALO_V22 = 'Halo v2.2'              # our own model, on its own server (llm_registry.own_server)
+HALO_NAMES = ('Halo', HALO_V22)
 GUEST_ALLOWED_MODES = {'text', 'Voice Chat', 'voice_message', 'zeno_eco', 'zeno_voice'}
 
 
@@ -79,6 +93,7 @@ def _guest_ip_key(group, request):
 
 # Reusable thread pool for async DB writes
 _db_executor = ThreadPoolExecutor(max_workers=4)
+_memory_executor = ThreadPoolExecutor(max_workers=4)
 
 
 # =============================================================================
@@ -128,25 +143,57 @@ def get_user_settings(user):
             'user_instruction':           s.user_instruction,
             'user_about_me':              s.user_about_me,
             'user_name':                  s.user_name,
+            'user_role':                  s.user_role,
+            'user_interests':             s.user_interests,
             'enable_custom_instructions': getattr(s, 'enable_custom_instructions', True),
+            'memory_enabled':             s.memory_enabled,
         }
     except Setting.DoesNotExist:
         sett = {
             'user_instruction':           None,
             'user_about_me':              None,
             'user_name':                  None,
+            'user_role':                  None,
+            'user_interests':             None,
             'enable_custom_instructions': True,
+            'memory_enabled':             True,
         }
     
     cache.set(cache_key, sett, timeout=3600 * 24)
     return sett
 
 
+get_memories = db_thread_task(memory.load)
+
+
+@db_thread_task
+def get_user_tools(user):
+    """(skills by name, the user's connector tokens by connector id, the MCP servers that are on)"""
+    skills = dict(skill_files.built_in())
+    if not user:
+        return skills, {}, []
+    for s in UserSkill.objects.filter(user=user):
+        skills[s.name] = skill_files.Skill(s.name, s.description, s.instructions, auto=s.auto)
+    ids = {c.key_name: c.id for c in CONNECTORS.values() if c.account}
+    tokens = {ids[a.model_name]: decrypt_api_key(a.api_key_encrypted)
+              for a in Api.objects.filter(user=user, model_name__in=ids)}
+    saved = {s.handle: s for s in UserMcpServer.objects.filter(user=user)}
+    servers = [p for p in PRESETS.values() if (saved[p.id].enabled if p.id in saved else p.default_on)]
+    servers += [McpServer(s.handle, s.name, s.description, s.url, custom=True, allow_all=s.allow_all, token=s.token or "")
+                for s in saved.values() if s.enabled and s.url and s.handle not in PRESETS]
+    return skills, tokens, servers
+
+
+def _history_key(user, session_id) -> str:
+    """Cache key of a chat's recent messages. The user is part of it, so nobody can read another user's chat."""
+    return f"history_{user.user_id}_{session_id}"
+
+
 def get_session_history(session_id_str, user, limit=5):
     if not session_id_str:
         return []
     
-    cache_key = f"history_{session_id_str}"
+    cache_key = _history_key(user, session_id_str)
     cached_buffer = cache.get(cache_key)
     
     if cached_buffer is None:
@@ -172,6 +219,19 @@ def get_session_history(session_id_str, user, limit=5):
     return cached_buffer
 
 
+def _auto_title(message):
+    """Name of a new chat: the start of its first message."""
+    return message[:50] + ('...' if len(message) > 50 else '')
+
+
+def _edited_message_id(value):
+    """The id of the saved message being edited, or None for a normal message."""
+    try:
+        return uuid.UUID(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
 @db_thread_task
 def _get_or_create_session(user, session_id_str, message):
     """
@@ -182,16 +242,18 @@ def _get_or_create_session(user, session_id_str, message):
     if session_id_str:
         try:
             return ChatSession.objects.get(session_id=session_id_str, user=user), False
-        except ChatSession.DoesNotExist:
+        except (ChatSession.DoesNotExist, ValidationError):
             pass
-    title = message[:50] + ('...' if len(message) > 50 else '')
-    return ChatSession.objects.create(user=user, title=title), True
+    return ChatSession.objects.create(user=user, title=_auto_title(message)), True
 
 
 @db_thread_task
-def _save_chat_async(user, session, mode, model, message, reply, intent=None):
+def _save_chat_async(user, session, mode, model, message, reply, intent=None, message_id=None, steps=None, files=()):
     """
-    Persist a chat turn to the database.
+    Persist a chat turn to the database. Returns its uploaded files for the page (see chat_files.keep).
+
+    When `message_id` is already saved in this chat (the user edited that message),
+    the new message and reply replace the old ones.
 
     This function must NOT be called for temporary-chat turns — the caller
     (chat_api) is responsible for skipping the submit() call when
@@ -202,19 +264,42 @@ def _save_chat_async(user, session, mode, model, message, reply, intent=None):
         close_old_connections()
         
         task_type = intent if (mode == "text" and intent) else mode
-        Chat.objects.create(
-            user=user, session=session, task_type=task_type,
-            model_used=model, input_text=message, output_text=reply,
-        )
+        turn = dict(task_type=task_type, model_used=model, input_text=message, output_text=reply,
+                    steps=json.dumps(steps, ensure_ascii=False) if steps else None)
+        old = Chat.objects.filter(history_id=message_id).first() if message_id else None
+        if old and old.session_id == session.session_id:
+            # A chat still named after the old text gets the new text as its name; a renamed chat keeps its name
+            ChatSession.objects.filter(
+                session_id=session.session_id, title=_auto_title(old.input_text)
+            ).update(title=_auto_title(message))
+            Chat.objects.filter(history_id=message_id).update(**turn)
+        else:
+            # An id that is taken by another chat is never reused
+            old, message_id = None, uuid.uuid4() if old or not message_id else message_id
+            Chat.objects.create(history_id=message_id, user=user, session=session, **turn)
         session.updated_at = timezone.now()
         session.save(update_fields=['updated_at'])
+        if files or old:
+            return chat_files.keep(user, message_id, files)
     except Exception as e:
         logger.error("[BG SAVE ERROR] %s", e, exc_info=True)
+    return []
 
 
 # =============================================================================
 # VALIDATION (unchanged)
 # =============================================================================
+
+def _log_in(request, user):
+    """Store the user in the session under a new session key (stops session fixation)."""
+    request.session.cycle_key()
+    request.session.update({
+        'user_id':    str(user.user_id),
+        'user_email': user.email,
+        'user_name':  user.name,
+    })
+    request.session.set_expiry(1209600)
+
 
 def is_valid_email(email):
     return bool(re.match(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', email))
@@ -311,7 +396,7 @@ def platform_view(request):
         except User.DoesNotExist:
             pass
     if not user:
-        return redirect('/')
+        return redirect('/?login=platform')     # the home page says why and opens the sign-in dialog
     
     setting, _ = Setting.objects.get_or_create(user=user)
     
@@ -341,9 +426,13 @@ def json_only(f):
         if request.method != "POST":
             return JsonResponse({"status": "fail", "message": "Method not allowed"}, status=405)
         try:
-            request.json_data = json.loads(request.body)
-        except json.JSONDecodeError:
+            data = json.loads(request.body)
+        except ValueError:
             return JsonResponse({"status": "fail", "message": "Invalid JSON"}, status=400)
+        if not isinstance(data, dict):
+            return JsonResponse({"status": "fail", "message": "Invalid JSON"}, status=400)
+        # null means "not given", so every .get() default below applies
+        request.json_data = {k: v for k, v in data.items() if v is not None}
         return f(request, *args, **kwargs)
     return wrapper
 
@@ -372,7 +461,14 @@ def home(request):
     return render(request, 'home.html', {
         'username': username, 'email': email,
         'dev_models': llm_registry.developer_mode_models(),  # Developer mode picker
+        'guest_chat_limit': GUEST_CHAT_LIMIT,
+        'halo_v22': bool(llm_registry.own_server('halo_v22')),  # in the model menu once its server is set
     })
+
+
+def chat_page(request, chat_id):
+    """One chat's own address. The page is the home page; its script opens the chat."""
+    return home(request)
 
 
 def landing(request):
@@ -405,12 +501,7 @@ def signup_view(request):
             name=name, email=email, password_hash=make_password(password)
         )
         Setting.objects.create(user=user)
-        request.session.update({
-            'user_id': str(user.user_id),
-            'user_email': user.email,
-            'user_name': user.name,
-        })
-        request.session.set_expiry(1209600)
+        _log_in(request, user)
         from backend.usage_tracker import log_activity
         log_activity(user=user, action="ACCOUNT_CREATED", details=f"User signed up: {user.email}", request=request)
         return JsonResponse({
@@ -446,12 +537,7 @@ def login_view(request):
         except User.DoesNotExist:
             return JsonResponse({"status": "fail", "message": "Invalid credentials"}, status=401)
 
-        request.session.update({
-            'user_id':    str(user.user_id),
-            'user_email': user.email,
-            'user_name':  user.name,
-        })
-        request.session.set_expiry(1209600)
+        _log_in(request, user)
         from backend.usage_tracker import log_activity
         log_activity(user=user, action="LOGIN_SUCCESS", details=f"User logged in: {user.email}", request=request)
         has_keys = Api.objects.filter(user=user, model_name__in=['Gemini', 'OpenRouter']).exists()
@@ -502,23 +588,40 @@ def check_session(request):
         return JsonResponse({"status": "fail", "logged_in": False, "authenticated": False})
 # ── Google OAuth ──────────────────────────────────────────────────────────────
 
+def _safe_next(request, url) -> str:
+    """Only allow redirects back to this site."""
+    if url and url_has_allowed_host_and_scheme(url, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        return url
+    return '/'
+
+
 def google_login(request):
     flow = request.GET.get('flow', 'signin')
-    next_url = request.GET.get('next', '/')
+    next_url = _safe_next(request, request.GET.get('next'))
+    state = secrets.token_urlsafe(24)
     request.session['oauth_flow'] = flow
     request.session['oauth_next'] = next_url
+    request.session['oauth_state'] = state
 
-    redirect_uri = f"{django_settings.SITE_URL}/auth/google/callback"
     logger.info("Initiating Google Login: flow=%s, next=%s", flow, next_url)
-    return redirect(
-        f"https://accounts.google.com/o/oauth2/v2/auth?"
-        f"client_id={django_settings.GOOGLE_CLIENT_ID}&redirect_uri={redirect_uri}&"
-        f"response_type=code&scope=openid%20email%20profile&access_type=offline"
-    )
+    return redirect("https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
+        'client_id':     django_settings.GOOGLE_CLIENT_ID,
+        'redirect_uri':  f"{django_settings.SITE_URL}/auth/google/callback",
+        'response_type': 'code',
+        'scope':         'openid email profile',
+        'access_type':   'offline',
+        'state':         state,
+    }))
+
+
 def google_callback(request):
     code = request.GET.get('code')
     if not code:
         return render(request, 'home.html', {'error': 'Google login failed'})
+    # The answer must belong to the login this browser started.
+    state = request.session.pop('oauth_state', None)
+    if not state or not secrets.compare_digest(state, request.GET.get('state', '')):
+        return render(request, 'home.html', {'error': 'Google login expired. Please try again.'})
     try:
         redirect_uri = f"{django_settings.SITE_URL}/auth/google/callback"
         token = requests.post('https://oauth2.googleapis.com/token', data={
@@ -527,7 +630,7 @@ def google_callback(request):
             'client_secret': django_settings.GOOGLE_CLIENT_SECRET,
             'redirect_uri':  redirect_uri,
             'grant_type':    'authorization_code',
-        }).json()
+        }, timeout=15).json()
 
         access_token = token.get('access_token')
         if not access_token:
@@ -535,10 +638,12 @@ def google_callback(request):
 
         info = requests.get(
             'https://www.googleapis.com/oauth2/v2/userinfo',
-            headers={'Authorization': f'Bearer {access_token}'},
+            headers={'Authorization': f'Bearer {access_token}'}, timeout=15,
         ).json()
-        email     = info.get('email')
-        name      = info.get('name', email.split('@')[0])
+        email     = (info.get('email') or '').strip().lower()
+        if not email or info.get('verified_email') is False:
+            return render(request, 'home.html', {'error': 'Your Google account has no verified email'})
+        name      = info.get('name') or email.split('@')[0]
         google_id = info.get('id')
 
         flow = request.session.get('oauth_flow', 'signin')
@@ -552,12 +657,7 @@ def google_callback(request):
                 user.save()
             
             # Whether signin or signup, if user exists, just log them in directly
-            request.session.update({
-                'user_id':    str(user.user_id),
-                'user_email': user.email,
-                'user_name':  user.name,
-            })
-            request.session.set_expiry(1209600)
+            _log_in(request, user)
             
             # Clean up session
             if 'oauth_next' in request.session: del request.session['oauth_next']
@@ -577,7 +677,7 @@ def google_callback(request):
             request.session['setup_user_id'] = str(user.user_id)
             
             # Preserve next_url for the final step
-            return redirect(f'/?action=google_setup&next={next_url}' if next_url != '/' else '/?action=google_setup')
+            return redirect('/?' + urlencode({'action': 'google_setup', 'next': next_url}) if next_url != '/' else '/?action=google_setup')
 
     except Exception as e:
         logger.exception("Google OAuth callback error")
@@ -608,12 +708,7 @@ def complete_google_signup(request):
         
         # Mark setup as complete and log in
         del request.session['setup_user_id']
-        request.session.update({
-            'user_id':    str(user.user_id),
-            'user_email': user.email,
-            'user_name':  user.name,
-        })
-        request.session.set_expiry(1209600)
+        _log_in(request, user)
         
         # Get next URL from session if available
         next_url = request.session.get('oauth_next', '/')
@@ -643,36 +738,25 @@ def complete_google_signup(request):
 @json_only
 def save_api_keys(request):
     d          = request.json_data
-    gemini     = d.get('gemini', '').strip()
-    openrouter = d.get('openrouter', '').strip()
-    groq       = d.get('groq', '').strip()
-    huggingface = d.get('huggingface', '').strip()
+    # A blank field means "keep the key I saved before". It never deletes one.
+    keys = {name: str(d.get(field, '')).strip() for field, name in (
+        ('gemini', 'Gemini'), ('openrouter', 'OpenRouter'), ('groq', 'Groq'), ('huggingface', 'HuggingFace'))}
+    keys = {name: key for name, key in keys.items() if key}
 
-    if not any([gemini, openrouter, groq, huggingface]):
+    if not keys:
         return JsonResponse({"status": "fail", "message": "Please enter at least one API key"}, status=400)
     try:
-        for name, val in [('Gemini', gemini), ('OpenRouter', openrouter)]:
-            if val:
-                Api.objects.update_or_create(
-                    user=request.user_obj, model_name=name,
-                    defaults={'api_key_encrypted': encrypt_api_key(val), 'is_mandatory': True},
-                )
-        if groq:
+        # The platform page reads its own table, so both must hold the same keys.
+        platform_keys, _ = ExternalProviderKeys.objects.get_or_create(user=request.user_obj)
+        for name, key in keys.items():
+            encrypted = encrypt_api_key(key)
             Api.objects.update_or_create(
-                user=request.user_obj, model_name='Groq',
-                defaults={'api_key_encrypted': encrypt_api_key(groq), 'is_mandatory': False},
+                user=request.user_obj, model_name=name,
+                defaults={'api_key_encrypted': encrypted, 'is_mandatory': name in ('Gemini', 'OpenRouter')},
             )
-        elif 'groq' in d:
-            Api.objects.filter(user=request.user_obj, model_name='Groq').delete()
-            
-        if huggingface:
-            Api.objects.update_or_create(
-                user=request.user_obj, model_name='HuggingFace',
-                defaults={'api_key_encrypted': encrypt_api_key(huggingface), 'is_mandatory': False},
-            )
-        elif 'huggingface' in d:
-            Api.objects.filter(user=request.user_obj, model_name='HuggingFace').delete()
-            
+            setattr(platform_keys, f"{name.lower()}_key", encrypted)
+        platform_keys.save()
+
         cache.delete(f"api_keys_{request.user_obj.user_id}")
         
         return JsonResponse({"status": "success", "message": "API keys saved"})
@@ -694,10 +778,24 @@ def check_api_keys(request):
 
 
 # ── Chat ──────────────────────────────────────────────────────────────────────
+def _trace_title(request):
+    d = request.json_data
+    if str(d.get('mode', '')).startswith('zeno_'):
+        return "ZENO"
+    return "DEVELOPER MODE" if d.get('is_developer') else f"HEROS CHAT - {str(d.get('model', 'Baymax'))[:30]}"
+
+
+def _trace_files(files):
+    """'report.pdf' (240 KB), ... for the console"""
+    return ", ".join(f"{trace.private(f.get('name'))} ({trace.size(len(str(f.get('dataUrl') or '')) * 3 // 4)})"
+                     for f in files if isinstance(f, dict))
+
+
 @csrf_exempt
 @ratelimit(key=_guest_ip_key, rate=_guest_rate('10/m'), block=False)
 @optional_login_json
 @json_only
+@trace.traced(_trace_title)
 def chat_api(request):
     """
     Main chat endpoint.
@@ -724,11 +822,26 @@ def chat_api(request):
             "temporary": True,
         })
 
-    raw_message    = d.get('message', '').strip()
+    raw_message    = str(d.get('message', '')).strip()
+    sent_files = d.get('files') if isinstance(d.get('files'), list) else []
+    trace.received(
+        str(d.get('model', 'Baymax'))[:40], d.get('mode', 'text'),
+        From=None if getattr(request, 'user_obj', None) else "guest, not logged in",
+        Files=f"{len(sent_files)} - {_trace_files(sent_files)}" if sent_files else None,
+        Turned_on=", ".join(filter(None, [
+            d.get('is_fast') and "fast mode", d.get('temporary_chat') and "temporary chat",
+            d.get('edit_message_id') and "edited message"])))
     model          = d.get('model', 'Baymax')
-    mode           = d.get('mode', 'text')
+    mode           = str(d.get('mode', 'text'))
     session_id_str = d.get('session_id')
     send_history   = d.get('send_history', [])
+    if not isinstance(send_history, list):
+        send_history = []
+    send_history   = [m for m in send_history if isinstance(m, dict) and 'role' in m and isinstance(m.get('content'), str)]
+
+    # Set when the user edited their last message: this turn then replaces the saved one,
+    # and `send_history` (which the page sends without the old message) is the only history used.
+    edit_id = _edited_message_id(d.get('edit_message_id'))
 
     # ── NEW: read temporary-chat flag from the request ────────────────────────
     temporary_chat: bool = bool(d.get('temporary_chat', False))
@@ -747,6 +860,8 @@ def chat_api(request):
         # Guests: Baymax only, plain chat only, 5 messages, nothing saved.
         temporary_chat = True
         is_fast = False
+        if mode == 'voice_search':      # the search button is on by default; guests get plain voice chat
+            mode = 'Voice Chat'
 
         def _guest_reply(text, **extra):
             return JsonResponse({
@@ -761,7 +876,7 @@ def chat_api(request):
 
         if is_developer:
             return _guest_reply("**Login Required**\n\nDeveloper mode is only available after you log in.")
-        if model == 'Halo':
+        if model in HALO_NAMES:
             return _guest_reply("**Login Required**\n\nHalo is only available after you log in. You can keep chatting with Baymax.")
         if mode not in GUEST_ALLOWED_MODES:
             return _guest_reply(
@@ -782,7 +897,15 @@ def chat_api(request):
     if mode.startswith('zeno_'):
         model = 'Baymax'
 
-    files = d.get('files', [])
+    files = d['files'] = [] if is_guest else chat_files.fill(request.user_obj, d.get('files'))
+    # A .skill file sent in a chat is added to the user's skills, not read as a document
+    skill_notes, skills_added = [], []
+    if files:
+        files, skill_notes, skills_added = _take_skill_files(request.user_obj, files)
+        d['files'] = files
+        if not files:
+            mode = _WITHOUT_FILES.get(mode, mode)
+            raw_message = raw_message or "Add this skill"
     if not raw_message and not files:
         return JsonResponse({"status": "fail", "message": "Message required"}, status=400)
         
@@ -812,7 +935,7 @@ def chat_api(request):
             # Limit history to match Baymax's standard text behavior (10 messages = 5 turns)
             clean_history = clean_history[-10:]
             
-            custom_sys = d.get('system_prompt', '').strip()
+            custom_sys = str(d.get('system_prompt', '')).strip()
             if custom_sys:
                 system_prompt = custom_sys
             else:
@@ -832,14 +955,14 @@ def chat_api(request):
             if not temporary_chat and reply and not error_msg:
                 chat_session, is_new_session = _get_or_create_session(request.user_obj, session_id_str, raw_message)
                 
-                active_buffer = cache.get(f"history_{chat_session.session_id}")
+                active_buffer = cache.get(_history_key(request.user_obj, chat_session.session_id))
                 if active_buffer is None:
                     active_buffer = list(send_history)
                 
                 active_buffer.append({"role": "user", "content": raw_message.strip()})
                 active_buffer.append({"role": "assistant", "content": reply.strip()})
                 active_buffer = active_buffer[-10:]
-                cache.set(f"history_{chat_session.session_id}", active_buffer, timeout=3600 * 2)
+                cache.set(_history_key(request.user_obj, chat_session.session_id), active_buffer, timeout=3600 * 2)
                 
                 _save_chat_async(request.user_obj, chat_session, 'developer', dev_model_name, raw_message, reply)
                 
@@ -868,8 +991,14 @@ def chat_api(request):
         if is_guest and mode not in GUEST_ALLOWED_MODES:
             # NLP may route to search/coding/etc. — guests stay on plain chat.
             mode = 'text'
+        if mode == 'file_handle' and not files:
+            # "Summarize this text: ..." names a document but nothing is attached
+            mode = 'text'
+        if mode in ('zeno_eco', 'zeno_plus') and files:
+            # A file attached in Zeno is read like one attached in Heros
+            mode = 'file_handle'
 
-        if nlp_intent == "play_song":
+        if nlp_intent == "play_song" and not re.search(r'(?<!\S)[/@][a-z]', message, re.IGNORECASE):
             try:
                 from ytmusicapi import YTMusic
                 
@@ -893,7 +1022,7 @@ def chat_api(request):
                 
                 return JsonResponse({
                     "status": "play_extension",
-                    "url": f"https://www.youtube.com/results?search_query={query}+official+audio",
+                    "url": f"https://www.youtube.com/results?search_query={quote_plus(query + ' official audio')}",
                     "intent": "play_song",
                     "message": f"Playing '{query}' on YouTube."
                 })
@@ -902,35 +1031,62 @@ def chat_api(request):
                 # If ytmusicapi fails, fallback to standard LLM response
                 pass
 
-        logger.info(
-            "chat_api | user=%s | mode=%s | intent=%s | temporary=%s | tokens≈%s",
-            request.user_obj.user_id if request.user_obj else "Anonymous", mode, nlp_intent,
-            temporary_chat, nlp_result["metadata"].get("token_estimate"),
-        )
-
         # ── Parallel DB lookups ───────────────────────────────────────────────
         if getattr(request, 'user_obj', None):
-            with ThreadPoolExecutor(max_workers=4) as pool:
+            with ThreadPoolExecutor(max_workers=5) as pool:
                 f_keys = pool.submit(get_user_api_keys,      request.user_obj)
                 f_sett = pool.submit(get_user_settings,      request.user_obj)
-                f_sess = pool.submit(
-                    _get_or_create_session,
-                    request.user_obj,
-                    None if temporary_chat else session_id_str,
-                    message,
-                )
+                f_tool = pool.submit(get_user_tools,         request.user_obj)
+                # Temporary chats neither use nor change the memory
+                f_memo = None if temporary_chat else pool.submit(get_memories, request.user_obj)
+                # Temporary chats leave nothing in the database, not even a title.
+                f_sess = None if temporary_chat else pool.submit(
+                    _get_or_create_session, request.user_obj, session_id_str, message)
 
                 gemini_key, openrouter_key, groq_key = f_keys.result()
                 user_settings                        = f_sett.result()
-                chat_session, is_new_session         = f_sess.result()
+                skills, connector_tokens, mcp_servers = f_tool.result()
+                chat_session, is_new_session         = f_sess.result() if f_sess else (None, False)
+                memories                             = f_memo.result() if f_memo else []
         else:
             gemini_key, openrouter_key, groq_key = None, None, None
             user_settings = {}
-            chat_session, is_new_session = None, True
+            chat_session, is_new_session, memories = None, True, []
+            skills, connector_tokens, mcp_servers = get_user_tools(None)
 
-        custom_sys = d.get('system_prompt', '').strip()
+        # "/skill" and "@connector" work anywhere. `message` stays as typed: it is what gets saved.
+        skill_names, request_text = skill_files.split_commands(message, skills)
+        skills_left_out = skill_files.left_out(message, skills)
+        skill, *more_skills = [skills[name] for name in skill_names] or [None]
+        tool_names = set() if is_guest else {*CONNECTORS, *(s.id for s in mcp_servers)}
+        picked, user_text = split_mentions(request_text, tool_names)
+        if skill:
+            ai_text = skill_files.apply(skill, user_text)
+            # A skill decides itself how long the answer is, so "/study-plan python" is not a "short message"
+            nlp_result = {**nlp_result, "metadata": {**nlp_result["metadata"], "is_short": False}}
+        else:
+            # No skill, or an unknown /word, which is normal text
+            ai_text = user_text or message
+        if skill_notes:
+            ai_text += ("\n\n(Note from Heros, not written by the user: " + " ".join(skill_notes)
+                        + " Tell the user this in one or two sentences. Do not say the file is not supported.)")
+
+        use_memory = not temporary_chat and user_settings.get('memory_enabled', True)
+        memory_prompt = ""
+        if not temporary_chat:
+            memory_prompt = memory.prompt(
+                memory.pick(request.user_obj, memories, user_text, gemini_key) if use_memory else None)
+        saved_settings = user_settings
+        if not user_settings.get('enable_custom_instructions', True):
+            user_settings = {**user_settings, 'user_instruction': None, 'user_about_me': None}
+        custom_sys = str(d.get('system_prompt', '')).strip()
         if custom_sys:
-            user_settings['user_instruction'] = custom_sys
+            user_settings = {**user_settings, 'user_instruction': custom_sys}
+        # From the Personalization page: what they do, and their interests
+        about_user = "\n".join(filter(None, [
+            user_settings.get('user_about_me'),
+            user_settings.get('user_role') and f"What they do: {user_settings['user_role']}",
+            user_settings.get('user_interests') and f"Interests and goals: {user_settings['user_interests']}"]))
 
         if mode == 'zeno_plus' and not groq_key:
             return JsonResponse({
@@ -942,6 +1098,7 @@ def chat_api(request):
             })
 
         # ── Session history ───────────────────────────────────────────────────
+        history_limit = None      # None = Baymax's normal limit for the task
         if temporary_chat:
             # Temporary chats have no persisted history — use whatever the
             # frontend sent in this request (in-memory context only).
@@ -991,21 +1148,38 @@ def chat_api(request):
             if remember_hist or has_file_ref:
                 # x3 history length multiplier if remember_history enabled or referencing a file
                 turn_limit = int(base_turn_limit * 3)
+                history_limit = turn_limit * 2
             else:
                 # Default x2 base turn limit
                 turn_limit = base_turn_limit
 
-            if send_history and isinstance(send_history, list):
+            if send_history or edit_id:
                 max_msgs = turn_limit * 2
                 chat_history = send_history[-max_msgs:] if len(send_history) > max_msgs else send_history
             else:
                 chat_history = get_session_history(session_id_str, request.user_obj, turn_limit)
 
+        plain_history = [{'role': m['role'], 'content': m['content']} for m in chat_history]
+        if not is_guest:
+            chat_history = chat_files.in_history(request.user_obj, chat_history)
+
         db_lookup_time = time.time() - t0
-        logger.debug("DB lookup: %.2fs", db_lookup_time)
+        asked_mode = d.get('mode', 'text')
+        trace.step(
+            "PREPROCESSING",
+            Task_changed=f"{asked_mode} -> {mode}" + (" (a file is attached)" if mode == 'file_handle' else f" (the words look like: {nlp_intent})")
+                         if mode != asked_mode else None,
+            Typed_by_user=" ".join([f"/{s.name}" for s in filter(None, [skill, *more_skills])] + [f"@{name}" for name in picked]),
+            Not_used=re.sub(r"^.*: |[.*]+$", "", skills_left_out) + f" (only {skill_files.MAX_TYPED} skills per message)"
+                     if skills_left_out else None,
+            Fast_mode="not used with files" if is_fast and 'file' in mode else "not used with web search"
+                      if is_fast and mode == 'websearch' else None,
+            Skill_files=f"{len(skills_added)} added" if skills_added else None,
+            Chat_history=f"{len(chat_history)} earlier messages go with it",
+            Time=f"{db_lookup_time:.2f}s")
 
         try:
-            if model == 'Halo':
+            if model in HALO_NAMES:
                 from .usage_tracker import get_halo_usage, increment_halo_usage, HALO_MAX_LIMIT
                 
                 has_hf_key = False
@@ -1018,15 +1192,28 @@ def chat_api(request):
                     except Api.DoesNotExist:
                         pass
                 
+                own_server = llm_registry.own_server('halo_v22') if model == HALO_V22 else None
+                if model == HALO_V22 and not own_server:
+                    return JsonResponse({
+                        "status": "success",
+                        "reply": "**Halo v2.2 is not available yet**\n\nIts server has not been connected. Please use Halo 3.6 or Baymax for now.",
+                        "session_id": session_id_str,
+                        "is_new_chat": False,
+                        "temporary": True
+                    })
+                # The Hugging Face rules below protect shared credits, which v2.2 does not use.
+                free_halo = not has_hf_key and not own_server
+
                 # Guests are rejected before reaching here, so a user always exists.
                 user_key = f"user_{request.user_obj.user_id}"
 
                 # Block coding and file handling tasks for Halo if user has no Hugging Face API key
                 coding_and_file_modes = {
                     'coding', 'file_handle', 'search_code', 'search_file', 
-                    'code_file', 'search_code_file', 'voice_file'
+                    'code_file', 'search_code_file', 'voice_file', 'voice_search_file', 'voice_code',
+                    'voice_code_file', 'voice_search_code', 'voice_search_code_file'
                 }
-                if mode in coding_and_file_modes and not has_hf_key:
+                if mode in coding_and_file_modes and free_halo:
                     return JsonResponse({
                         "status": "success",
                         "reply": "**Access Restricted**\n\nTo use coding or file handling features in Halo, please log in and add your Hugging Face API key in settings.",
@@ -1035,17 +1222,22 @@ def chat_api(request):
                         "temporary": True
                     })
                 
-                if not has_hf_key:
+                if free_halo:
                     current_usage = get_halo_usage(user_key)
                     if current_usage >= HALO_MAX_LIMIT:
                         return JsonResponse({
                             "status": "success",
-                            "reply": "**Limit Reached**\n\nYou have reached the maximum message limit for Halo. To continue using Halo, please log in and add your Hugging Face API key in settings. You can also log in and configure a Gemini API key to get access to Baymax, our flagship reasoning model.",
+                            "reply": "**Limit Reached**\n\nYou have reached the maximum message limit for Halo. To continue using Halo, please log in and add your Hugging Face API key in settings. You can also log in and configure a Gemini API key to get access to Baymax, our flagship AI assistant.",
                             "session_id": session_id_str,
                             "is_new_chat": False,
                             "temporary": True
                         })
-                    increment_halo_usage(user_key)
+
+                # Hugging Face's free credits run out every month. Halo then answers through the user's
+                # own keys, or (on the free messages only, which are capped above) the server's Gemini key.
+                backup_keys = [('groq', groq_key), ('gemini', gemini_key), ('openrouter', openrouter_key)]
+                if free_halo:
+                    backup_keys += [('gemini', os.getenv(n, '').strip("'\" ")) for n in ('Gemini_K1', 'Gemini_K2')]
 
                 from .halo import Halo
                 baymax = Halo(
@@ -1055,7 +1247,14 @@ def chat_api(request):
                     is_fast=is_fast,
                     db_lookup_time=db_lookup_time,
                     hf_key=hf_key,
+                    backup_keys=backup_keys,
+                    own_server=own_server,
                 )
+                baymax.user_context = memory.heros_name("\n\n".join(filter(None, [
+                    user_settings.get('user_name') and f"User Name: {user_settings['user_name']} (use it rarely)",
+                    about_user and f"About the User (only use this when it helps):\n{about_user}",
+                    user_settings.get('user_instruction') and f"User Instructions:\n{user_settings['user_instruction']}",
+                    memory_prompt])))
             else:
                 has_user_keys = bool(gemini_key or openrouter_key or groq_key)
                 # Guests were already quota-checked at the top (counted on success below).
@@ -1083,7 +1282,7 @@ def chat_api(request):
                     openrouter_key=openrouter_key,
                     groq_key=groq_key,
                     user_instruction=user_settings.get('user_instruction'),
-                    user_about_me=user_settings.get('user_about_me'),
+                    user_about_me=about_user,
                     user_name=user_settings.get('user_name'),
                     chat_history=chat_history,
                     nlp_result=nlp_result,
@@ -1095,7 +1294,9 @@ def chat_api(request):
                     custom_temperature=custom_temp,
                     custom_max_tokens=custom_tokens,
                     allow_search=not is_guest,
+                    history_limit=history_limit,
                 )
+                baymax.user_memory = memory_prompt
         except ImportError as e:
             missing = str(e).replace("No module named ", "").strip("'")
             return JsonResponse({
@@ -1106,47 +1307,70 @@ def chat_api(request):
                 "temporary": True
             })
         except Exception as e:
+            logger.exception("Could not set up the %s model", model)
             return JsonResponse({
                 "status": "success",
-                "reply": f"Server Configuration Error: {str(e)}\n\nPlease ensure your server has all required environment variables.",
+                "reply": f"Server Configuration Error: {e}" if is_superuser else "Something went wrong. Please try again later.",
                 "session_id": session_id_str,
                 "is_new_chat": False,
                 "temporary": True
             })
 
-        t1 = time.time()
+        # ── Memory: decided next to the reply, so nobody waits for it ─────────
+        learning = None
+        if use_memory and memory.worth_a_look(user_text, memories):
+            learning = _memory_executor.submit(trace.carry(memory.learn, "what to remember (runs next to the reply)"), baymax.quick_ask, user_text, memories, saved_settings, plain_history)
 
         # ── Handler dispatch ──────────────────────────────────────────────────
         handler_ok = False
         try:
+            baymax.stream = getattr(request, 'reply_stream', None)
+            # Voice wants a short, quick answer and cannot show files. Zeno's text modes can (its popup shows file cards)
+            quick = mode in ('Voice Chat', 'voice_message', 'zeno_voice', 'zeno_shadow') or mode.startswith('voice_')
+            baymax.tools = Toolbox(
+                connectors=not is_guest, tokens=connector_tokens, servers=mcp_servers, skills={} if quick else skills,
+                skill=skill, forced=picked, user_text=user_text, can_search=not is_guest,
+                ask=getattr(baymax, 'quick_ask', None), on_step=baymax.stream.step if baymax.stream else None,
+                **({'rounds': 1} if quick else {}))
+            if use_memory:
+                baymax.tools.known = memory.about(memories, user_text)
+                baymax.tools.user_name = user_settings.get('user_name') or ''
+            for extra in more_skills:
+                baymax.tools.add_skill(extra)
+                ai_text = skill_files.apply(baymax.tools.skill, user_text)
+            if baymax.tools.add_file_skill():
+                ai_text = skill_files.apply(baymax.tools.skill, user_text)
             from backend.multiple_task import MultipleTask
             mt = MultipleTask(baymax)
             handlers = {
-                'coding':        lambda: baymax.handle_coding(message),
-                'websearch':     lambda: baymax.handle_websearch(message),
-                'Voice Chat':    lambda: baymax.handle_voice_chat(message),
-                'voice_message': lambda: baymax.handle_voice_message(message),
-                'file_handle':   lambda: baymax.handle_file(message, d.get('files', [])),
-                'live_display':  lambda: baymax.handle_live_display(message),
-                'zeno_eco':      lambda: baymax.handle_zeno_eco(message),
-                'zeno_plus':     lambda: baymax.handle_zeno_plus(message),
-                'zeno_voice':    lambda: baymax.handle_zeno_voice(message),
-                'zeno_shadow':   lambda: baymax.handle_zeno_shadow(message),
-                'search_code':   lambda: mt.handle_search_code(message),
-                'search_file':   lambda: mt.handle_search_file(message, d.get('files', [])),
-                'code_file':     lambda: mt.handle_code_file(message, d.get('files', [])),
-                'search_code_file': lambda: mt.handle_search_code_file(message, d.get('files', [])),
-                'voice_file':    lambda: mt.handle_voice_file(message, d.get('files', [])),
-                'voice_search':  lambda: mt.handle_voice_search(message),
-                'voice_search_file': lambda: mt.handle_voice_search_file(message, d.get('files', [])),
-                'voice_code':    lambda: baymax.handle_coding(message),
-                'voice_code_file': lambda: mt.handle_code_file(message, d.get('files', [])),
-                'voice_search_code': lambda: mt.handle_search_code(message),
-                'voice_search_code_file': lambda: mt.handle_search_code_file(message, d.get('files', [])),
-                'infinsight':    lambda: __import__('infinsight.Llm', fromlist=['']).generate_analyst_response(message, [], gemini_key, chat_history)[0],
+                'coding':        lambda: baymax.handle_coding(ai_text),
+                'websearch':     lambda: baymax.handle_websearch(ai_text),
+                'Voice Chat':    lambda: baymax.handle_voice_chat(ai_text),
+                'voice_message': lambda: baymax.handle_voice_message(ai_text),
+                'file_handle':   lambda: mt.handle_file(ai_text, d.get('files', [])),
+                'live_display':  lambda: baymax.handle_live_display(ai_text),
+                'zeno_eco':      lambda: baymax.handle_zeno_eco(ai_text),
+                'zeno_plus':     lambda: baymax.handle_zeno_plus(ai_text),
+                'zeno_voice':    lambda: baymax.handle_zeno_voice(ai_text),
+                'zeno_shadow':   lambda: baymax.handle_zeno_shadow(ai_text),
+                'search_code':   lambda: mt.handle_search_code(ai_text),
+                'search_file':   lambda: mt.handle_search_file(ai_text, d.get('files', [])),
+                'code_file':     lambda: mt.handle_code_file(ai_text, d.get('files', [])),
+                'search_code_file': lambda: mt.handle_search_code_file(ai_text, d.get('files', [])),
+                'voice_file':    lambda: (mt.handle_voice_search_file if picked else mt.handle_voice_file)(
+                    ai_text, d.get('files', [])),
+                'voice_search':  lambda: mt.handle_voice_search(ai_text),
+                'voice_search_file': lambda: mt.handle_voice_search_file(ai_text, d.get('files', [])),
+                'voice_code':    lambda: baymax.handle_coding(ai_text),
+                'voice_code_file': lambda: mt.handle_code_file(ai_text, d.get('files', [])),
+                'voice_search_code': lambda: mt.handle_search_code(ai_text),
+                'voice_search_code_file': lambda: mt.handle_search_code_file(ai_text, d.get('files', [])),
+                'infinsight':    lambda: __import__('infinsight.Llm', fromlist=['']).generate_analyst_response(ai_text, [], gemini_key, chat_history)[0],
             }
-            reply = handlers.get(mode, lambda: baymax.handle_text(message))()
-            handler_ok = bool(reply)
+            reply = handlers.get(mode, lambda: baymax.handle_text(ai_text))()
+            handler_ok = bool(reply) and not getattr(baymax, 'failed', False)
+            if model in HALO_NAMES and handler_ok and free_halo:
+                increment_halo_usage(user_key)      # a failed answer does not use up a free message
         except ImportError as e:
             missing = str(e).replace("No module named ", "").strip("'")
             reply = (
@@ -1170,49 +1394,82 @@ def chat_api(request):
             
         # Strip LLM-generated citation artifacts (e.g. 【DuckDuckGo†Result 3】)
         reply = re.sub(r'【.*?】', '', reply)
+        reply = make_files.tidy(reply)
+        if handler_ok:
+            made = baymax.tools.skill and make_files.skill_makes(baymax.tools.skill.instructions)
+            reply = make_files.rescue(reply, made or baymax.tools.file)
+            if skills_left_out and not quick:       # a voice reply is read aloud
+                reply += f"\n\n{skills_left_out}"
             
-        logger.debug("AI reply: %.2fs | total: %.2fs", time.time() - t1, time.time() - t0)
-        
+        trace.total(ok=handler_ok)
         # ── Update Active Memory Buffer ───────────────────────────────────────
         is_aborted = False
         if req_id and cache.get(f"abort_{req_id}"):
             is_aborted = True
 
-        if not temporary_chat and not is_aborted:
-            active_buffer = cache.get(f"history_{chat_session.session_id}")
+        # A failed or stopped answer to an edited message must not wipe the good one already saved
+        save_turn = not temporary_chat and not is_aborted and (handler_ok or not edit_id)
+        message_id = edit_id or uuid.uuid4()
+        saved_files = []
+
+        trace.total(Chat_saved="yes" if save_turn else "no, " + (
+            "temporary chat" if temporary_chat else "stopped by the user" if is_aborted else "the edited message keeps its old reply"))
+        if save_turn and learning:
+            try:
+                decision = learning.result(timeout=8)
+                saved = memory.save(request.user_obj, user_text, decision)
+                if not saved and decision.get('failed') and memory.is_command(user_text):
+                    saved = ["Not done: the free AIs are busy. Try again, or change it in Settings > Memory."]
+                baymax.tools.remember(saved)
+            except FutureTimeout:       # all free AIs are busy: the reply is done, so this is saved later, without a step
+                learning.add_done_callback(lambda done: _save_memory_later(request.user_obj, user_text, done))
+                if memory.is_command(user_text):
+                    baymax.tools.remember(["Not done: the free AIs are slow now. Look in Settings > Memory in a minute."])
+            except Exception as e:
+                logger.error("Memory was not saved: %s", e, exc_info=True)
+
+        if save_turn:
+            active_buffer = None if edit_id else cache.get(_history_key(request.user_obj, chat_session.session_id))
             if active_buffer is None:
-                active_buffer = list(chat_history)
+                active_buffer = plain_history
             
             active_buffer.append({"role": "user", "content": message.strip()})
             active_buffer.append({"role": "assistant", "content": reply.strip()})
             
             # Enforce max buffer size to 5 turns (10 messages)
             active_buffer = active_buffer[-10:]
-            cache.set(f"history_{chat_session.session_id}", active_buffer, timeout=3600 * 2)
+            cache.set(_history_key(request.user_obj, chat_session.session_id), active_buffer, timeout=3600 * 2)
 
         # ── Persist (skipped for temporary chats) ─────────────────────────────
-        if not temporary_chat and not is_aborted:
-            _db_executor.submit(
+        if save_turn:
+            saving = _db_executor.submit(
                 _save_chat_async,
-                request.user_obj, chat_session, mode, model, message, reply, nlp_intent,
+                request.user_obj, chat_session, mode, model, message, reply, nlp_intent, message_id, baymax.tools.steps,
+                files,
             )
-        else:
-            logger.debug(
-                "Temporary or aborted chat — skipping DB save for session %s", getattr(chat_session, 'session_id', session_id_str)
-            )
+            if edit_id or files:
+                # The page needs the ids of the files, or reloads the chat list, where the name may have changed
+                saved_files = saving.result()
 
         response_data = {
             "status":      "success",
             "reply":       reply,
+            **({"skills_added": skills_added} if skills_added else {}),
             "session_id":  str(chat_session.session_id) if chat_session else session_id_str,
             "is_new_chat": is_new_session,
             # Let the frontend know whether this was a temporary session so it
             # can avoid storing the session_id in its own history list.
             "temporary":   temporary_chat,
+            # Lets the page edit this message later
+            "message_id":  str(message_id) if save_turn else None,
         }
+        if saved_files:
+            response_data["files"] = saved_files
         
-        if hasattr(baymax, 'latest_web_evidence') and baymax.latest_web_evidence:
-            response_data["web_evidence"] = baymax.latest_web_evidence
+        if baymax.tools.evidence:
+            response_data["web_evidence"] = baymax.tools.evidence
+        if baymax.tools.steps:
+            response_data["steps"] = baymax.tools.steps
 
         # Guests: only successful replies use up a free message.
         if is_guest:
@@ -1224,6 +1481,53 @@ def chat_api(request):
 
     except Exception as e:
         return safe_error_response(request, logger, "chat_api", e)
+
+@db_thread_task
+def _save_memory_later(user, text, decision):
+    try:
+        memory.save(user, text, decision.result())
+    except Exception as e:
+        logger.error("Memory was not saved: %s", e, exc_info=True)
+
+
+@csrf_exempt
+@optional_login_json
+@json_only
+def chat_stream_api(request):
+    """Same as chat_api, but the page sees the reply while it is being written."""
+    if not request.user_obj:
+        get_guest_id(request)       # a new guest's id must be in the session before the response starts
+    req_id = request.json_data.get('req_id')
+    return stream_response(request, chat_api, lambda: bool(req_id and cache.get(f"abort_{req_id}")))
+
+
+# Modes the page picks when a message has files, and the same mode without them
+_WITHOUT_FILES = {'file_handle': 'text', 'search_file': 'websearch', 'code_file': 'coding',
+                  'search_code_file': 'search_code', 'voice_file': 'voice_message', 'voice_search_file': 'voice_search',
+                  'voice_code_file': 'voice_code', 'voice_search_code_file': 'voice_search_code'}
+
+
+def _take_skill_files(user, files):
+    """Adds the skill files among `files` to the user's skills. Returns the other files, notes for the AI and the names added."""
+    import base64
+    rest, notes, added = [], [], []
+    for f in files:
+        name = str(f.get('name') or '')
+        if not skill_files.is_skill_file(name):
+            rest.append(f)
+            continue
+        try:
+            data = base64.b64decode(str(f.get('dataUrl') or '').split(',', 1)[-1])
+            skill = skill_files.save_upload(user, name, data)
+        except (skill_files.SkillError, ValueError) as e:
+            notes.append(f"The skill file {name} could not be added: {e}")
+            continue
+        added.append(skill.name)
+        skipped = f" Parts it cannot use were left out: {', '.join(skill.skipped[:3])}." if skill.skipped else ""
+        notes.append(f"The skill file {name} was added to the user's skills as /{skill.name} ({skill.description[:150]})."
+                     f" Heros uses it by itself when it fits, or they can type /{skill.name}; it is in Settings > Skills.{skipped}")
+    return rest, notes, added
+
 
 @csrf_exempt
 def abort_chat_api(request):
@@ -1252,6 +1556,7 @@ def get_user_profile(request):
             "user_role":                  getattr(s, 'user_role', ''),
             "user_interests":             getattr(s, 'user_interests', ''),
             "enable_custom_instructions": getattr(s, 'enable_custom_instructions', True),
+            "memory_enabled":             s.memory_enabled,
         }
     except Setting.DoesNotExist:
         settings_data = {
@@ -1261,6 +1566,7 @@ def get_user_profile(request):
             "user_role":                  '',
             "user_interests":             '',
             "enable_custom_instructions": True,
+            "memory_enabled":             True,
         }
 
     return JsonResponse({
@@ -1290,10 +1596,11 @@ def save_user_settings(request):
         if 'user_instruction' in d: s.user_instruction = d.get('user_instruction', '').strip() or None
         if 'user_about_me' in d: s.user_about_me = d.get('user_about_me', '').strip() or None
         if 'user_name' in d or 'name' in d: s.user_name = (d.get('user_name') or d.get('name') or '').strip() or None
-        if 'user_role' in d: s.user_role = d.get('user_role', '').strip() or None
+        if 'user_role' in d: s.user_role = d.get('user_role', '').strip()[:150] or None
         if 'company_name' in d: s.company_name = d.get('company_name', '').strip() or None
         if 'user_interests' in d: s.user_interests = d.get('user_interests', '').strip() or None
         if 'enable_custom_instructions' in d: s.enable_custom_instructions = d.get('enable_custom_instructions', True)
+        if 'memory_enabled' in d: s.memory_enabled = d.get('memory_enabled') is True
         if 'notify_daily_usage' in d: s.notify_daily_usage = bool(d.get('notify_daily_usage'))
         if 'notify_quota_alerts' in d: s.notify_quota_alerts = bool(d.get('notify_quota_alerts'))
         if 'notify_product_updates' in d: s.notify_product_updates = bool(d.get('notify_product_updates'))
@@ -1333,6 +1640,7 @@ def get_chat_history(request):
                 'chat_id':    str(sess.session_id),
                 'session_id': str(sess.session_id),
                 'preview':    sess.title,
+                'is_pinned':  sess.is_pinned,
                 'task_type':  sess.first_task_type,
                 'model_used': sess.first_model,
                 'created_at': sess.created_at.isoformat(),
@@ -1355,9 +1663,13 @@ def get_chat_messages(request, chat_id):
                 pass
 
         msgs, last = [], None
+        qs    = list(qs)
+        files = chat_files.of_chats([chat.history_id for chat in qs])
         for chat in qs:
-            msgs.append({'role': 'user',      'content': chat.input_text,  'timestamp': chat.timestamp.isoformat()})
-            msgs.append({'role': 'assistant', 'content': chat.output_text, 'timestamp': chat.timestamp.isoformat()})
+            msgs.append({'role': 'user',      'content': chat.input_text,  'timestamp': chat.timestamp.isoformat(), 'id': str(chat.history_id),
+                         'files': files.get(chat.history_id, [])})
+            msgs.append({'role': 'assistant', 'content': chat.output_text, 'timestamp': chat.timestamp.isoformat(),
+                         'steps': json.loads(chat.steps) if chat.steps else None})
             last = chat
 
         if not msgs:
@@ -1406,6 +1718,28 @@ def get_recent_messages(request, chat_id):
         return JsonResponse({"status": "fail", "message": "Chat not found"}, status=404)
     except Exception as e:
         return safe_error_response(request, logger, "get_recent_messages", e)
+def _update_chat_session(request, chat_id, **fields):
+    """Change a chat of this user. .update() leaves updated_at alone, so the chat keeps its place in the list."""
+    if not ChatSession.objects.filter(session_id=chat_id, user=request.user_obj).update(**fields):
+        return JsonResponse({"status": "fail", "message": "Chat not found"}, status=404)
+    return JsonResponse({"status": "success", **fields})
+
+
+@login_required_json
+@json_only
+def rename_chat(request, chat_id):
+    title = clean_title(request.json_data.get('title'))
+    if not title:
+        return JsonResponse({"status": "fail", "message": "Enter a name"}, status=400)
+    return _update_chat_session(request, chat_id, title=title)
+
+
+@login_required_json
+@json_only
+def pin_chat(request, chat_id):
+    return _update_chat_session(request, chat_id, is_pinned=request.json_data.get('pinned') is True)
+
+
 @csrf_exempt
 @login_required_json
 def delete_chat(request, chat_id):
@@ -1413,6 +1747,7 @@ def delete_chat(request, chat_id):
         return JsonResponse({"status": "fail", "message": "Method not allowed"}, status=405)
     try:
         ChatSession.objects.get(session_id=chat_id, user=request.user_obj).delete()
+        cache.delete(_history_key(request.user_obj, chat_id))
         return JsonResponse({"status": "success", "message": "Chat deleted successfully"})
     except ChatSession.DoesNotExist:
         return JsonResponse({"status": "fail", "message": "Chat not found"}, status=404)
@@ -1422,7 +1757,10 @@ def delete_chat(request, chat_id):
 # =============================================================================
 # Edge TTS API View
 # =============================================================================
-async def _generate_tts_audio(text, voice="en-US-AriaNeural"):
+DEFAULT_VOICE = "en-US-AriaNeural"
+
+
+async def _edge_tts(text, voice):
     import edge_tts
     communicate = edge_tts.Communicate(text, voice)
     audio_data = bytearray()
@@ -1430,6 +1768,26 @@ async def _generate_tts_audio(text, voice="en-US-AriaNeural"):
         if chunk["type"] == "audio":
             audio_data.extend(chunk["data"])
     return bytes(audio_data)
+
+
+def _generate_tts_audio(text, voice=DEFAULT_VOICE) -> bytes:
+    """
+    Speech as MP3. Edge (natural voice) first, Google as the backup: Microsoft changes the
+    unofficial Edge service from time to time and then refuses every request until edge-tts is updated.
+    """
+    import asyncio
+    try:
+        audio = asyncio.run(asyncio.wait_for(_edge_tts(text, voice), timeout=12))
+        if audio:
+            return audio
+        logger.warning("Edge TTS returned no audio, using Google TTS")
+    except Exception as e:
+        logger.warning("Edge TTS failed (%s), using Google TTS. Try: pip install -U edge-tts", type(e).__name__)
+    from gtts import gTTS
+    buffer = io.BytesIO()
+    gTTS(text=text, lang="en", timeout=12).write_to_fp(buffer)
+    return buffer.getvalue()
+
 
 @csrf_exempt
 @ratelimit(key=_guest_ip_key, rate=_guest_rate('30/h'), block=False)
@@ -1439,45 +1797,32 @@ def tts_api(request):
     if request.method not in ["GET", "POST"]:
         return JsonResponse({"status": "fail", "message": "Method not allowed"}, status=405)
     
+    params = request.GET
     if request.method == "POST":
         try:
-            data = json.loads(request.body.decode('utf-8'))
-            text = data.get("text", "")
-            voice = data.get("voice", "en-US-AriaNeural")
-        except Exception:
-            text = request.POST.get("text", "")
-            voice = request.POST.get("voice", "en-US-AriaNeural")
-    else:
-        text = request.GET.get("text", "")
-        voice = request.GET.get("voice", "en-US-AriaNeural")
-        
-    text = (text or "").strip()
+            params = json.loads(request.body.decode('utf-8'))
+            params = params if isinstance(params, dict) else {}
+        except ValueError:
+            params = request.POST
+
+    text = str(params.get("text") or "").strip()[:1500]
+    voice = str(params.get("voice") or DEFAULT_VOICE)
     if not text:
         return JsonResponse({"status": "fail", "message": "No text provided"}, status=400)
-    
-    text = text[:1500]
-    
+
     try:
-        import asyncio
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            audio_bytes = loop.run_until_complete(_generate_tts_audio(text, voice))
-        finally:
-            loop.close()
-            
-        return HttpResponse(audio_bytes, content_type="audio/mpeg")
+        return HttpResponse(_generate_tts_audio(text, voice), content_type="audio/mpeg")
     except Exception as e:
-        logger.error(f"TTS generation error: {e}", exc_info=True)
-        return JsonResponse({"status": "error", "message": str(e)}, status=500)
+        logger.error("TTS generation error: %s", e, exc_info=True)
+        return JsonResponse({"status": "error", "message": "Voice is not available right now."}, status=503)
 
 
 @csrf_exempt
 @login_required_json
+@trace.traced("VOICE TYPING")
 def transcribe_audio(request):
     # Server-side speech-to-text uses Groq/Gemini keys → login only.
     # (Guests on Chrome/Edge still have free in-browser voice recognition.)
-    logger.info("Transcribe audio endpoint hit. Method: %s, Content-Type: %s", request.method, request.content_type)
     
     if request.method != 'POST':
         return JsonResponse({'status': 'fail', 'message': 'Only POST method is allowed'}, status=405)
@@ -1507,91 +1852,56 @@ def transcribe_audio(request):
         logger.error(f"Transcribe request parsing failed: {e}")
         return JsonResponse({'status': 'fail', 'message': f"Request parsing failed: {str(e)}"}, status=400)
     
-    gemini_key = None
-    groq_key = None
-    
-    # Try fetching keys from the authenticated user (via session cookies or X-Session-Id header)
-    user = getattr(request, 'user_obj', None) or (request.user if request.user.is_authenticated else None)
-    if user:
-        try:
-            api_obj = Api.objects.get(user=user, model_name='Groq')
-            groq_key = decrypt_api_key(api_obj.api_key_encrypted)
-        except Api.DoesNotExist:
-            pass
-        try:
-            api_obj = Api.objects.get(user=user, model_name='Gemini')
-            gemini_key = decrypt_api_key(api_obj.api_key_encrypted)
-        except Api.DoesNotExist:
-            pass
+    gemini_key, _, groq_key = get_user_api_keys(request.user_obj)
+    if not groq_key and not gemini_key:
+        return JsonResponse({
+            'status': 'fail',
+            'message': 'Voice typing needs a Groq or Gemini key. Add one in profile / settings / api key.',
+        }, status=400)
 
-    # If anonymous or missing keys, fall back to setting defaults
-    from django.conf import settings
-    if not groq_key:
-        groq_key = getattr(settings, "GROQ_API_KEY", None)
-    if not gemini_key:
-        gemini_key = getattr(settings, "GEMINI_API_KEY", None)
-        
-    if groq_key:
+    audio = audio_file.read()
+    mime = (audio_file.content_type or "audio/webm").split(";")[0]
+    trace.step("AUDIO RECEIVED", Size=trace.size(len(audio)), Type=mime)
+    call = trace.AiCall("speech to text")
+    for name, key, transcribe in (("Groq", groq_key, _transcribe_groq), ("Gemini", gemini_key, _transcribe_gemini)):
+        if not key:
+            continue
+        call.trying(name, llm_registry.get(name.lower(), "transcribe"), "user key")
         try:
-            import requests
-            url = "https://api.groq.com/openai/v1/audio/transcriptions"
-            headers = {
-                "Authorization": f"Bearer {groq_key}"
-            }
-            files = {
-                "file": (audio_file.name, audio_file.read(), audio_file.content_type or "audio/webm")
-            }
-            data = {
-                "model": llm_registry.get("groq", "transcribe")
-            }
-            r = requests.post(url, headers=headers, files=files, data=data)
-            if r.status_code == 200:
-                res_data = r.json()
-                logger.info("Groq transcription success: %s", res_data.get('text', ''))
-                return JsonResponse({'status': 'success', 'text': res_data.get('text', '')})
-            else:
-                logger.warning("Groq transcription failed with status %s: %s", r.status_code, r.text)
-                return JsonResponse({'status': 'fail', 'message': f"Groq transcription failed: {r.text}"}, status=r.status_code)
+            text = transcribe(key, audio_file.name, audio, mime)
+            call.won(text)
+            return JsonResponse({'status': 'success', 'text': text})
         except Exception as e:
-            logger.error("Error calling Groq Whisper: %s", e, exc_info=True)
-            return JsonResponse({'status': 'fail', 'message': f"Error calling Groq Whisper: {str(e)}"}, status=500)
-            
-    elif gemini_key:
-        try:
-            import google.generativeai as genai
-            genai.configure(api_key=gemini_key)
-            model = genai.GenerativeModel(llm_registry.get("gemini", "transcribe"))
-            
-            import tempfile
-            import os
-            with tempfile.NamedTemporaryFile(delete=False, suffix=".webm") as temp_file:
-                for chunk in audio_file.chunks():
-                    temp_file.write(chunk)
-                temp_path = temp_file.name
-                
-            try:
-                with open(temp_path, "rb") as f:
-                    audio_bytes = f.read()
-                    
-                response = model.generate_content([
-                    {
-                        "mime_type": "audio/webm",
-                        "data": audio_bytes
-                    },
-                    "Provide a highly accurate transcription of this audio. Output only the transcription, nothing else."
-                ])
-                logger.info("Gemini transcription success: %s", response.text.strip())
-                return JsonResponse({'status': 'success', 'text': response.text.strip()})
-            finally:
-                if os.path.exists(temp_path):
-                    os.remove(temp_path)
-        except Exception as e:
-            logger.error("Error calling Gemini audio: %s", e, exc_info=True)
-            return JsonResponse({'status': 'fail', 'message': f"Error calling Gemini audio: {str(e)}"}, status=500)
-            
-    else:
-        logger.warning("No API key configured for speech-to-text transcription")
-        return JsonResponse({'status': 'fail', 'message': 'No API key configured for speech-to-text transcription'}, status=400)
+            call.failed(e)
+    call.gave_up()
+    # 502 and not the provider's own code: a 401 here would look like a Heros logout.
+    return JsonResponse({'status': 'fail', 'message': 'Could not understand the audio. Please try again.'}, status=502)
+
+
+def _transcribe_groq(key, filename, audio, mime) -> str:
+    r = requests.post(
+        "https://api.groq.com/openai/v1/audio/transcriptions",
+        headers={"Authorization": f"Bearer {key}"},
+        files={"file": (filename, audio, mime)},
+        data={"model": llm_registry.get("groq", "transcribe")},
+        timeout=30,
+    )
+    r.raise_for_status()
+    return r.json().get("text", "").strip()
+
+
+def _transcribe_gemini(key, filename, audio, mime) -> str:
+    from google import genai
+    from google.genai import types
+    client = genai.Client(api_key=key, http_options={"timeout": 30_000})
+    response = client.models.generate_content(
+        model=llm_registry.get("gemini", "transcribe"),
+        contents=[
+            types.Part.from_bytes(data=audio, mime_type=mime),
+            "Transcribe this audio. Output only the spoken words. If there is no speech, output nothing.",
+        ],
+    )
+    return (response.text or "").strip()
 
 
 # =============================================================================

@@ -40,5 +40,5 @@ jobs:
         run: python manage.py makemigrations --check --dry-run --settings=hero_ai.settings_test
 
       - name: Run tests
-        # Named apps only: test_upload.py at the top level is a manual script, not a test.
+        # Named apps only, so loose scripts are never picked up as tests.
         run: python manage.py test backend infinsight zuno --settings=hero_ai.settings_test --noinput

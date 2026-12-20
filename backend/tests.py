@@ -92,8 +92,7 @@ class HaloModelTests(TestCase):
                 self.assertEqual(halo.parse_smart_output("{not valid json}"), "{not valid json}")
 
     @patch('backend.halo.InferenceClient')
-    @patch('backend.halo.Halo._agentic_search_check', return_value=None)
-    def test_halo_fallback_routing(self, mock_search_check, mock_client_class):
+    def test_halo_fallback_routing(self, mock_client_class):
         """Test that Halo successfully falls back to its fallback model when the primary model fails."""
         mock_client = MagicMock()
         mock_client_class.return_value = mock_client

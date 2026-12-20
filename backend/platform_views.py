@@ -1,6 +1,11 @@
 import json
 import secrets
 import hashlib
+import time
+import urllib.error
+import urllib.request
+from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from backend.views import login_required_json
@@ -38,7 +43,7 @@ def generate_api_key(request):
         from backend.models import Project
         try:
             project = Project.objects.get(project_id=project_id, user=request.user_obj)
-        except Project.DoesNotExist:
+        except (Project.DoesNotExist, ValidationError):     # ValidationError = not a valid id
             pass
     if not project:
         from backend.models import Project
@@ -263,8 +268,8 @@ def save_external_keys(request):
         ]
 
         for payload_key, attr_name, model_name in provider_mapping:
-            if payload_key in data and data[payload_key].strip():
-                val = data[payload_key].strip()
+            val = str(data.get(payload_key) or "").strip()
+            if val:
                 encrypted_val = encrypt_api_key(val)
                 setattr(ext_keys, attr_name + "_key", encrypted_val)
                 # Also sync legacy Api model
@@ -275,6 +280,7 @@ def save_external_keys(request):
                 )
             
         ext_keys.save()
+        cache.delete(f"api_keys_{user_obj.user_id}")      # chat would keep using the old keys for a day
 
         log_activity(
             user=user_obj,
@@ -308,15 +314,14 @@ def test_external_key(request):
         if not api_key:
             return JsonResponse({"success": False, "error": f"No {provider.capitalize()} key provided or saved."})
 
-        import time, urllib.request, urllib.error
         start_time = time.time()
         
         # Some providers (like Groq) block requests missing a standard User-Agent header
-        default_headers = {"User-Agent": "HeroAI/1.0"}
+        default_headers = {"User-Agent": "Heros/1.0"}
 
         if provider == "gemini":
-            url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
-            req = urllib.request.Request(url, headers=default_headers)
+            url = "https://generativelanguage.googleapis.com/v1beta/models"
+            req = urllib.request.Request(url, headers={"x-goog-api-key": api_key, **default_headers})
             with urllib.request.urlopen(req, timeout=5) as resp:
                 if resp.status == 200:
                     latency = round((time.time() - start_time) * 1000)
@@ -389,7 +394,7 @@ def send_help_email(request):
         try:
             from django.core.mail import send_mail
             send_mail(
-                subject=f"[Heros AI Support #{ticket_id}] {subject}",
+                subject=f"[Heros Support #{ticket_id}] {subject}",
                 message=full_message,
                 from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', 'support@heros.ai'),
                 recipient_list=[support_recipient],
@@ -723,9 +728,9 @@ def change_password(request):
         return _error_response("Invalid JSON payload", 400)
 
     try:
-        current_password = data.get("current_password", "").strip()
-        new_password = data.get("new_password", "").strip()
-        confirm_password = data.get("confirm_password", "").strip()
+        current_password = data.get("current_password") or ""
+        new_password = data.get("new_password") or ""
+        confirm_password = data.get("confirm_password") or ""
 
         if not current_password or not new_password or not confirm_password:
             return _error_response("All password fields are required.")
@@ -945,7 +950,7 @@ def delete_project(request, project_id):
             "success": True, 
             "message": f"Project '{name}' and {keys_count} associated API key(s) deleted successfully."
         })
-    except Project.DoesNotExist:
+    except (Project.DoesNotExist, ValidationError):     # ValidationError = not a valid id
         return _error_response("Project not found", 404)
 
 

@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% load static %}
 
-{% block title %}Terms &amp; Privacy Policy — Heros AI{% endblock %}
-{% block description %}Heros AI legal agreements, privacy practices, cookie policy and acceptable use guidelines.{% endblock %}
+{% block title %}Terms &amp; Privacy Policy — Heros{% endblock %}
+{% block description %}Heros legal agreements, privacy practices, cookie policy and acceptable use guidelines.{% endblock %}
 {% block body_class %}page-legal{% endblock %}
 
 {% block head %}
@@ -11,7 +11,7 @@
 
 {% block body %}
 <header class="legal-nav">
-  <a href="{% url 'landing' %}" class="legal-brand"><img src="{% static 'images/Hero_ai.png' %}" alt="" class="brand-logo" /><span class="brand-word">Heros</span></a>
+  <a href="{% url 'landing' %}" class="legal-brand"><img src="{% static 'images/heros-face.png' %}" alt="" class="brand-logo" /><span class="brand-word">Heros</span></a>
   <div class="legal-nav-actions">
     <button class="icon-btn" type="button" data-theme-toggle aria-label="Toggle theme"><i class="fa-solid fa-circle-half-stroke"></i></button>
     <a href="{% url 'home' %}" class="btn btn-sm">Open Chat</a>
@@ -21,7 +21,7 @@
 <main class="container legal-container">
   <div class="header legal-header">
     <span class="legal-eyebrow">Legal</span>
-    <h1>Heros AI — Terms &amp; Policies</h1>
+    <h1>Heros — Terms &amp; Policies</h1>
     <p>Legal agreements, privacy practices, and acceptable use guidelines.</p>
   </div>
 
@@ -39,7 +39,7 @@
     <h3>1. Acceptance of Terms</h3>
     <p>By using Heros, you confirm that you have read, understood, and agree to be bound by these terms. If you do not agree, you must not use the platform.</p>
     <h3>2. Service Description</h3>
-    <p>Heros provides an AI assistant platform with chat, file analysis, voice processing, search, and related productivity tools. The platform combines multiple third-party AI providers (Gemini, OpenRouter, Groq) using an intelligent routing engine called Baymax.</p>
+    <p>Heros provides an AI assistant platform with chat, file analysis, voice processing, search, and related productivity tools. The platform combines multiple third-party AI providers (Gemini, OpenRouter, Groq) through an AI assistant called Baymax.</p>
     <h3>3. User Responsibilities</h3>
     <ul>
       <li>Use the service legally and in good faith.</li>
@@ -68,7 +68,9 @@
       <li>Usage statistics and service performance data</li>
     </ul>
     <h3>2. Data Storage &amp; Security</h3>
-    <p>We use reasonable technical and organizational safeguards to protect user data. Sensitive information, including API keys, is encrypted before storage. Developers can execute a <strong>Log Purge</strong> or <strong>Permanent Account Deletion</strong> at any time directly from their platform dashboard.</p>
+    <p>We use reasonable technical and organizational safeguards to protect user data. Sensitive information, including API keys, is encrypted before storage. Files you attach in a chat are stored encrypted with that chat, until you delete the chat or newer files need the space.</p>
+    <p><strong>Memory:</strong> when you are signed in, Heros saves lasting facts that you tell it about yourself, encrypted, to use them in your later chats. You can see, change, delete or turn this off at any time in Settings &gt; Memory. Temporary chats and guest chats are never remembered.</p>
+    <p> Developers can execute a <strong>Log Purge</strong> or <strong>Permanent Account Deletion</strong> at any time directly from their platform dashboard.</p>
     <h3>3. AI Processing</h3>
     <p>Some data may be sent to third-party AI providers (Gemini, OpenRouter, Groq) to process requests. By using Heros, you acknowledge that user-submitted prompts or files may be processed by AI service providers.</p>
     <h3>4. Guest Use (without an account)</h3>
@@ -105,7 +107,7 @@
   </article>
 
   <div class="footer legal-footer">
-    &copy; 2026 Heros AI. All rights reserved. | <a href="/platform">Go to Developer Dashboard &rarr;</a>
+    &copy; 2026 Heros. All rights reserved. | <a href="/platform">Go to Developer Dashboard &rarr;</a>
   </div>
 </main>
 {% endblock %}

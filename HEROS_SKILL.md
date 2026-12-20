@@ -1,4 +1,4 @@
-# Heros AI — Comprehensive Skill Guide for AI Assistants
+# Heros — Comprehensive Skill Guide for AI Assistants
 
 **Version:** 5th Gen | Updated: September 29, 2026
 
@@ -642,6 +642,6 @@ When helping users with Heros:
 
 ---
 
-**End of Heros AI Skill Guide**
+**End of Heros Skill Guide**
 
 *Built with ❤️ for developers who want AI that never stops working.*

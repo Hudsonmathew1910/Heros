@@ -115,7 +115,7 @@ def purge_expired_guest_data() -> int:
     now = timezone.now()
     count = 0
 
-    for session in ProjectSession.objects.filter(expires_at__lt=now).select_related("uploaded_file"):
+    for session in ProjectSession.objects.filter(expires_at__lt=now).select_related("uploaded_file").defer("uploaded_file__data"):
         try:
             cleanup_session(session)  # Pinecone namespace
         except Exception as e:
@@ -130,7 +130,8 @@ def purge_expired_guest_data() -> int:
         _delete_file_record(f)
 
     # Day-scoped IP counters older than 2 days are useless
-    AnonymousUsage.objects.filter(user_key__contains="_ip_", updated_at__lt=now - timedelta(days=2)).delete()
+    AnonymousUsage.objects.filter(Q(user_key__contains="_ip_") | Q(user_key__startswith="inf_upload_day_"),
+                                  updated_at__lt=now - timedelta(days=2)).delete()
 
     if count:
         logger.info("Purged %s expired guest Infinsight session(s)", count)
@@ -142,7 +143,7 @@ def _delete_file_record(file_record) -> None:
         if file_record.file and os.path.exists(file_record.file.path):
             os.remove(file_record.file.path)
     except Exception as e:
-        logger.warning("Could not delete guest file from disk: %s", e)
+        logger.warning("Could not delete an old upload from disk: %s", e)
     try:
         file_record.delete()
     except Exception as e:

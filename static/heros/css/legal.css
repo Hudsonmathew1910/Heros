@@ -31,7 +31,7 @@
 /* 404 */
 .nf-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: radial-gradient(60% 50% at 50% 40%, var(--accent-soft), transparent 70%), var(--bg); }
 .nf-card { text-align: center; max-width: 560px; }
-.nf-logo { width: 72px; height: 72px; margin: 0 auto 18px; object-fit: contain; }
+.nf-logo { width: 112px; height: 112px; margin: 0 auto 18px; object-fit: contain; }
 .error-code { font-family: var(--font-serif); font-size: clamp(5rem, 18vw, 9rem); line-height: 0.95; letter-spacing: -0.05em; color: var(--text); }
 .nf-card h1 { font-size: var(--fs-xl); font-weight: 600; margin-top: 10px; }
 .nf-card p { color: var(--text-muted); margin-top: 10px; line-height: 1.6; }

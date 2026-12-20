@@ -7,18 +7,18 @@
         // Platform Command Palette / Search Logic
         const platformSearchItems = [
             // Navigation
-            { type: 'nav', title: 'Home Overview', desc: 'Gateway telemetry, organization credits, spend metrics & models', icon: 'fa-house', tab: 'home', keywords: 'dashboard metrics telemetry start spend' },
+            { type: 'nav', title: 'Home Overview', desc: 'Gateway telemetry, organization credits, spend metrics & assistants', icon: 'fa-house', tab: 'home', keywords: 'dashboard metrics telemetry start spend' },
             { type: 'nav', title: 'Playground', desc: 'Interactive chat sandbox with parameters, system instructions & live reasoning', icon: 'fa-terminal', tab: 'chat', keywords: 'prompt reasoning playground test ai converse chat' },
-            { type: 'nav', title: 'Models Catalog', desc: 'Compare Baymax 4.5, Halo 2.0, Zeno & Infinsight performance specs', icon: 'fa-cubes', tab: 'models', keywords: 'baymax halo zeno infinsight compare specs' },
+            { type: 'nav', title: 'Assistants Catalog', desc: 'Compare Baymax 4.5, Halo 2.0, Zeno & Infinsight performance specs', icon: 'fa-cubes', tab: 'models', keywords: 'baymax halo zeno infinsight compare specs' },
             { type: 'nav', title: 'API Keys', desc: 'Create secret keys, set expiration dates, configure custom provider keys', icon: 'fa-key', tab: 'apikeys', keywords: 'credentials sk-hero token generate secret gemini openrouter groq' },
             { type: 'nav', title: 'Projects', desc: 'Isolated project workspaces, scoped keys & environment sandboxing', icon: 'fa-folder-tree', tab: 'projects', keywords: 'workspace staging production manage organize' },
-            { type: 'nav', title: 'Usage & Quotas', desc: 'Token usage breakdown, project costs, latency analytics & model telemetry', icon: 'fa-chart-simple', tab: 'usage', keywords: 'tokens spend cost charts analytics consumption limit' },
+            { type: 'nav', title: 'Usage & Quotas', desc: 'Token usage breakdown, project costs, latency analytics & assistant telemetry', icon: 'fa-chart-simple', tab: 'usage', keywords: 'tokens spend cost charts analytics consumption limit' },
             { type: 'nav', title: 'Account & Profile', desc: 'User credentials, organizations, subscription tiers & security', icon: 'fa-user', tab: 'account', keywords: 'email profile name password org tier subscription' },
             { type: 'nav', title: 'Billing & Limits', desc: 'Credit balance, spend alerts, auto-reload & invoices', icon: 'fa-credit-card', tab: 'billing', keywords: 'payment funds credit card budget funds invoice' },
             { type: 'nav', title: 'Settings', desc: 'Security credentials, notifications, billing limits & theme preferences', icon: 'fa-gear', tab: 'settings', keywords: 'preferences dark mode notifications alerts configure' },
             { type: 'nav', title: 'Heros Docs', desc: 'SDK quickstarts, architecture guides, routing engine & voice endpoints', icon: 'fa-book', tab: 'docs_heros', keywords: 'documentation guide manual quickstart sdk tutorial' },
             { type: 'nav', title: 'Developer Docs', desc: 'OpenAI SDK drop-in code samples, cURL requests, Whisper & TTS endpoints', icon: 'fa-code', tab: 'docs_dev', keywords: 'openai completions api requests python curl javascript transcribe tts' },
-            { type: 'nav', title: 'Data Controls & Governance', desc: 'Zero model training commitment, log purges & data deletion policies', icon: 'fa-sliders', tab: 'data_controls', keywords: 'privacy purge zero training retention compliance wipe' },
+            { type: 'nav', title: 'Data Controls & Governance', desc: 'Zero AI training commitment, log purges & data deletion policies', icon: 'fa-sliders', tab: 'data_controls', keywords: 'privacy purge zero training retention compliance wipe' },
             { type: 'nav', title: 'Security & Privacy', desc: 'Fernet AES-256 encryption, ephemeral sessions & isolated tenants', icon: 'fa-shield-halved', tab: 'security_privacy', keywords: 'security fernet encryption safe audit oauth' },
             { type: 'nav', title: 'Help & Support', desc: 'Frequently asked questions, guides & direct engineer support form', icon: 'fa-circle-question', tab: 'help', keywords: 'faq inquiry support contact question ticket email' },
             { type: 'nav', title: 'System Status', desc: 'Live gateway uptime, regional latency pings & health monitoring', icon: 'fa-signal', tab: 'status', keywords: 'uptime operational online outage ping latency 99%' },
@@ -30,7 +30,7 @@
             { type: 'action', title: 'Send Support Message', desc: 'Open the support inquiry form to contact engineering', icon: 'fa-envelope', action: 'send_support', keywords: 'contact support email help bug' },
             { type: 'action', title: 'Purge API Request Logs', desc: 'Instantly wipe historical request and token metrics logs', icon: 'fa-trash-can', action: 'purge_logs', keywords: 'delete wipe purge clear logs' },
             { type: 'action', title: 'Open Chat', desc: 'Switch back to the main Chat interface', icon: 'fa-bolt', action: 'open_chat', keywords: 'home chat conversation' },
-            { type: 'action', title: 'Visit Discover Page', desc: 'Explore Heros showcase, models & release history', icon: 'fa-compass', action: 'open_landing', keywords: 'landing explore showcase discover' }
+            { type: 'action', title: 'Visit Discover Page', desc: 'Explore Heros showcase, assistants & release history', icon: 'fa-compass', action: 'open_landing', keywords: 'landing explore showcase discover' }
         ];
 
         let selectedCmdIndex = 0;
@@ -255,7 +255,7 @@
                 } else {
                     iconEl.innerHTML = '<i class="fa-solid fa-circle-info"></i>';
                     iconEl.className = 'custom-alert-icon';
-                    if (!computedTitle) computedTitle = 'Heros AI';
+                    if (!computedTitle) computedTitle = 'Heros';
                 }
 
                 titleEl.innerText = computedTitle;
@@ -458,7 +458,7 @@
             } else {
                 pageTitleEl.style.display = 'block';
                 const titles = {
-                    'home': 'Home', 'chat': 'Chat Playground', 'models': 'Models Catalog',
+                    'home': 'Home', 'chat': 'Chat Playground', 'models': 'Assistants Catalog',
                     'apikeys': 'API Keys', 'projects': 'Projects', 'usage': 'Usage', 'account': 'Account & Profile',
                     'billing': 'Billing & Limits', 'settings': 'Settings', 'docs_heros': 'Heros Docs',
                     'docs_dev': 'Developer Documentation', 'data_controls': 'Data Controls & Governance',
@@ -1020,7 +1020,7 @@
                                 <tr>
                                     <td>${timeStr}</td>
                                     <td><span class="badge">${log.action}</span></td>
-                                    <td style="color:var(--text-muted);">${log.details || ''}</td>
+                                    <td style="color:var(--text-muted);">${escapeHtml(log.details || '')}</td>
                                 </tr>
                             `;
                         });
@@ -1040,6 +1040,10 @@
                 }
             } catch (error) {
                 console.error("Failed to load usage", error);
+            } finally {
+                document.getElementById('usage')?.classList.remove('is-loading');
+                ['requests-chart', 'tokens-chart', 'project-usage-table-body'].forEach(id =>
+                    HerosShell.settleSkeleton(document.getElementById(id), 'Could not load usage.'));
             }
         }
 
@@ -1071,7 +1075,7 @@
             }
 
             if (rawList.length > 0) {
-                if (modelCountEl) modelCountEl.innerText = `${rawList.length} Active Model${rawList.length > 1 ? 's' : ''}`;
+                if (modelCountEl) modelCountEl.innerText = `${rawList.length} Active Assistant${rawList.length > 1 ? 's' : ''}`;
                 modelListEl.innerHTML = '';
                 const maxTokens = Math.max(...rawList.map(m => m.tokens || 1), 1);
 
@@ -1098,8 +1102,8 @@
                     `;
                 });
             } else {
-                const label = selectedFilter === 'all' ? 'any model' : selectedFilter;
-                if (modelCountEl) modelCountEl.innerText = selectedFilter === 'all' ? '0 Models' : selectedFilter;
+                const label = selectedFilter === 'all' ? 'any assistant' : selectedFilter;
+                if (modelCountEl) modelCountEl.innerText = selectedFilter === 'all' ? '0 Assistants' : selectedFilter;
                 modelListEl.innerHTML = `<div style="color: var(--text-muted); font-size: 0.85rem; text-align: center; padding: 20px;">No usage data recorded for ${escapeHtml(label)} yet.</div>`;
             }
         }
@@ -1160,7 +1164,7 @@
 
         async function loadProjectsSection() {
             const tbody = document.getElementById('projects-table-body');
-            if (tbody) tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 30px;">Loading projects...</td></tr>';
+            if (tbody && !_allProjects.length) { tbody.innerHTML = ''; HerosShell.fillSkeleton(tbody, 'table'); }
 
             try {
                 const res = await fetch('/api/platform/projects/list');
@@ -1510,6 +1514,7 @@
                 renderKeysTable();
             } catch (err) {
                 console.error("Failed to load keys:", err);
+                HerosShell.settleSkeleton(document.getElementById('keys-body'), 'Could not load API keys.');
             }
         }
 
@@ -1580,8 +1585,8 @@
 
                     tbody.innerHTML += `
                         <tr>
-                            <td style="font-weight: 500;">${k.name}</td>
-                            <td><span style="color: var(--text-muted); font-size: 0.85rem;">${k.project_name}</span></td>
+                            <td style="font-weight: 500;">${escapeHtml(k.name)}</td>
+                            <td><span style="color: var(--text-muted); font-size: 0.85rem;">${escapeHtml(k.project_name)}</span></td>
                             <td>${scopeBadge}</td>
                             <td>${envBadge}</td>
                             <td style="font-family: monospace; color: var(--text-muted);"><code>${escapeHtml(k.masked_key || 'sk-hero-••••••••')}</code></td>
@@ -1756,37 +1761,6 @@
         }
 
         // Send Support Email Logic
-        async function sendHelpEmail() {
-            const subjectInput = document.getElementById('help-subject');
-            const messageInput = document.getElementById('help-message');
-            const subject = subjectInput ? subjectInput.value.trim() : '';
-            const message = messageInput ? messageInput.value.trim() : '';
-            if(!subject || !message) {
-                customAlert("Please fill out both the subject and message fields.", "Incomplete Request", "warning");
-                return;
-            }
-
-            try {
-                const res = await fetch('/api/platform/help/send', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRFToken': csrftoken
-                    },
-                    body: JSON.stringify({subject, message})
-                });
-                const data = await res.json();
-                if(data.success) {
-                    customAlert(data.message || "Support ticket submitted successfully!", "Ticket Received", "success");
-                    if (subjectInput) subjectInput.value = '';
-                    if (messageInput) messageInput.value = '';
-                } else {
-                    customAlert(data.error || "Failed to submit support ticket", "Submission Error", "error");
-                }
-            } catch(e) {
-                customAlert("Network error while submitting support ticket.", "Connection Error", "error");
-            }
-        }
         // Playground Chat Logic
         let chatSessionId = null;
 
@@ -2049,7 +2023,7 @@
                     chatBox.innerHTML += `
                         <div class="pg-msg-row assistant">
                             <div class="pg-msg-meta" style="color:var(--danger);">${modelLabel} • Error</div>
-                            <div class="pg-msg-bubble" style="border-color:rgba(239,68,68,0.3); ">${errorMsg}</div>
+                            <div class="pg-msg-bubble" style="border-color:rgba(239,68,68,0.3); ">${escapeHtml(errorMsg)}</div>
                         </div>
                     `;
                 }
@@ -2086,7 +2060,7 @@
             const chatBox = document.getElementById('chat-box');
 
             // Append user message
-            let fileNotice = selectedFilesPayload.length > 0 ? `<div class="pg-file-note"><i class="fa-regular fa-file-lines"></i> ${selectedFilesPayload[0].name}</div>` : '';
+            let fileNotice = selectedFilesPayload.length > 0 ? `<div class="pg-file-note"><i class="fa-regular fa-file-lines"></i> ${escapeHtml(selectedFilesPayload[0].name)}</div>` : '';
             const userHtml = `
                 <div class="pg-msg-row user">
                     <div class="pg-msg-meta">You</div>
@@ -2172,19 +2146,6 @@
             }
         }
 
-        function clearPlaygroundChat() {
-            playgroundHistory = [];
-            const chatBox = document.getElementById('chat-box');
-            chatBox.innerHTML = `
-                <div id="pg-empty-state" class="pg-empty-state">
-                    <div class="pg-empty-icon">
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
-                    </div>
-                    <div class="pg-empty-text">Your conversation will appear here</div>
-                </div>
-            `;
-        }
-
         function focusChatInput() {
             const input = document.getElementById('chat-input');
             if (input) input.focus();
@@ -2225,7 +2186,7 @@
                 if (col1Header) col1Header.style.display = 'flex';
                 if (col2) col2.style.display = 'flex';
                 updateCompareModelLabels();
-                customAlert('Model Comparison Mode Enabled! Select Model B in the second column to compare dual responses side-by-side.', 'Model Comparison', 'info');
+                customAlert('Comparison Mode Enabled! Select Assistant B in the second column to compare dual responses side-by-side.', 'Comparison Mode', 'info');
             } else {
                 if (btn) btn.classList.remove('active');
                 if (col1Header) col1Header.style.display = 'none';
@@ -2260,7 +2221,7 @@
                         <div class="pg-empty-icon">
                             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
                         </div>
-                        <div class="pg-empty-text">Model B response will appear here</div>
+                        <div class="pg-empty-text">Assistant B response will appear here</div>
                     </div>
                 `;
             }
@@ -2744,17 +2705,6 @@ console.log(data.choices[0].message.content);`;
             } catch (err) {
                 customAlert('Network error occurred during account deletion.', 'Connection Error', 'error');
             }
-        }
-
-        async function inviteTeamMember() {
-            const email = await customPrompt("Enter team member's email address:");
-            if (email && email.trim() !== '') {
-                customAlert(`Invitation link sent to ${email.trim()}.`, 'Invite Sent', 'success');
-            }
-        }
-
-        function saveSettingsNotifications() {
-            customAlert('Notification & email alert preferences saved successfully.', 'Preferences Saved', 'success');
         }
 
         document.addEventListener('DOMContentLoaded', () => {

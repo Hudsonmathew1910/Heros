@@ -1,4 +1,6 @@
 import logging
+from django.db.models import F
+from django.utils import timezone
 from backend.models import AnonymousUsage, ApiUsageTracking, ActivityLog
 
 logger = logging.getLogger(__name__)
@@ -18,8 +20,9 @@ def increment_halo_usage(user_key: str) -> int:
     Increment the message count for the given user identifier in the database.
     """
     usage, _ = AnonymousUsage.objects.get_or_create(user_key=user_key)
-    usage.message_count += 1
-    usage.save(update_fields=['message_count', 'updated_at'])
+    # Let the database add, so two requests at the same moment both count
+    AnonymousUsage.objects.filter(pk=usage.pk).update(message_count=F('message_count') + 1, updated_at=timezone.now())
+    usage.refresh_from_db(fields=['message_count'])
     return usage.message_count
 
 def get_baymax_usage(user_key: str) -> int:

@@ -27,6 +27,11 @@ pypdf>=4.0.0
 pdfplumber>=0.11.0
 python-docx>=1.1.0
 
+# Files Heros makes (backend/make_files.py)
+python-pptx>=1.0.2
+fpdf2>=2.8.0
+uharfbuzz>=0.50.0
+
 # Project Utilities
 django-jazzmin>=3.0.0
 django-ratelimit>=4.0.0
@@ -46,5 +51,5 @@ pywhatkit>=5.4.0
 ytmusicapi>=1.5.4
 
 # Text to Speech
-edge-tts>=7.0.0
+edge-tts>=7.4.2
 gTTS>=2.5.0

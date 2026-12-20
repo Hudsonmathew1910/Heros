@@ -17,6 +17,11 @@ def decrypt_api_key(encrypted_key):
     f = Fernet(settings.ENCRYPTION_KEY)
     return f.decrypt(encrypted_key.encode()).decode()
 
+def clean_title(value, max_length=200):
+    """A chat name typed by the user: one line, no extra spaces. Empty when it is not usable."""
+    return " ".join(value.split())[:max_length] if isinstance(value, str) else ""
+
+
 def safe_error_response(request, logger, context, exception, status=500):
     """
     Standardized error handler for API views.

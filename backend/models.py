@@ -2,6 +2,7 @@
 backend/model.py
 """
 from django.db import models
+from django.utils import timezone
 from .encryption import encrypt_text, decrypt_text
 import uuid
 
@@ -51,6 +52,7 @@ class ChatSession(models.Model):
     session_id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='chat_sessions')
     title = models.CharField(max_length=200, default='New Chat')
+    is_pinned = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -69,10 +71,73 @@ class Chat(models.Model):
     model_used = models.CharField(max_length=100)
     input_text = EncryptedTextField()
     output_text = EncryptedTextField()
+    steps = EncryptedTextField(null=True, blank=True)       # JSON: the skills and lookups shown above the reply
     timestamp = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
         return f"{self.task_type} - {self.user.name}"
+
+# Files the user uploaded with a message (see chat_files.py)
+class ChatFile(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='chat_files')
+    chat = models.ForeignKey(Chat, on_delete=models.CASCADE, related_name='files')
+    name = EncryptedTextField()
+    mime = models.CharField(max_length=100, blank=True)
+    size = models.PositiveIntegerField(default=0)
+    data = models.BinaryField(null=True)                    # compressed and encrypted; empty when the user's space ran out
+    stored = models.PositiveIntegerField(default=0)         # how many bytes `data` takes
+    text = EncryptedTextField(null=True)                    # what the AI reads in later messages; None = not read yet
+    created_at = models.DateTimeField(auto_now_add=True)
+
+# What Heros remembers about a user (see memory.py)
+class UserMemory(models.Model):
+    SOURCES = (('chat', 'Learned in a chat'), ('manual', 'Written by the user'), ('import', 'Imported'))
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='memories')
+    text = EncryptedTextField()
+    source = models.CharField(max_length=10, choices=SOURCES, default='manual')
+    vector = EncryptedTextField(blank=True, default='')
+    embedded_with = models.CharField(max_length=100, blank=True, default='')    # the model that made the vector
+    updated_at = models.DateTimeField(default=timezone.now)
+
+# Skills a user added (the ones that come with Heros are files, see skill_files.py)
+class UserSkill(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='skills')
+    name = models.CharField(max_length=64)
+    description = models.CharField(max_length=1024)
+    instructions = models.TextField()
+    auto = models.BooleanField(default=True)                # the AI may pick it without /name
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ('user', 'name')
+
+    def __str__(self):
+        return f"/{self.name} - {self.user.name}"
+
+# MCP servers: the ones a user added, and which of the free ones (mcp_servers.PRESETS) they turned on or off
+class UserMcpServer(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='mcp_servers')
+    handle = models.CharField(max_length=40)                # what the user types after @
+    enabled = models.BooleanField(default=True)
+    # The rest is empty for a free one
+    name = models.CharField(max_length=60, blank=True)
+    description = models.CharField(max_length=200, blank=True)
+    url = EncryptedTextField(blank=True)                    # some services put the key in the address
+    token = EncryptedTextField(blank=True)
+    allow_all = models.BooleanField(default=False)          # also tools that can change things
+    tools = models.JSONField(default=list, blank=True)      # [[name, only reads]], for the settings page
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('user', 'handle')
+
+    def __str__(self):
+        return f"@{self.handle} - {self.user.name}"
 
 # User settings table
 class Setting(models.Model):
@@ -89,6 +154,7 @@ class Setting(models.Model):
     enable_custom_instructions = models.BooleanField(default=True)
     remember_history = models.BooleanField(default=False)
     auto_read_aloud = models.BooleanField(default=False)
+    memory_enabled = models.BooleanField(default=True)
     
     # Notification Preferences
     notify_daily_usage = models.BooleanField(default=False)

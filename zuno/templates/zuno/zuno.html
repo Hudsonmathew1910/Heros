@@ -10,6 +10,7 @@
 {% endblock %}
 
 {# ───────────────────────── Sidebar ───────────────────────── #}
+
 {% block sidebar_primary %}
   <a href="{% url 'home' %}" class="sb-item primary-action" data-tip="New chat" data-tip-pos="right">
     <i class="fa-solid fa-plus"></i><span class="sb-label">New chat</span>
@@ -88,7 +89,7 @@
             <i class="fa-solid fa-microphone"></i>
           </button>
         </div>
-        <div class="status-text" id="statusText">{% if groq_missing %}Configure your API key to start{% else %}Tap to speak{% endif %}</div>
+        <div class="zuno-reply"><img class="zuno-reply-face" src="{% static 'images/heros-face.png' %}" alt="Zuno" /><div class="status-text" id="statusText">{% if groq_missing %}Configure your API key to start{% else %}Tap to speak{% endif %}</div></div>
         <div class="transcription" id="transcriptionText"></div>
       </div>
 

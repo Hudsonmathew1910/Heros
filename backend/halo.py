@@ -1,23 +1,27 @@
+import copy
+import hashlib
 import os
 import json
 import time
 import re
 import logging
+
+import requests
+from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
-from backend import llm_registry
+from backend import llm_registry, trace
+from backend.toolbox import Toolbox
 from huggingface_hub import InferenceClient
-from huggingface_hub.errors import (
-    BadRequestError,
-    OverloadedError,
-    HfHubHTTPError
-)
+from huggingface_hub.errors import HfHubHTTPError
 
 # Set up module-level logger
 logger = logging.getLogger("hero_ai.halo")
 
+ROUTER_TEXT = "CRITICAL INSTRUCTION: If the user's query requires current"       # see search_router.py
+
 class Halo:
     """
-    Halo: Foundational routing model and intelligent coordinator for the Hero's AI ecosystem.
+    Halo: Everyday AI assistant and coordinator for the Heros ecosystem.
     Connects to the Hugging Face Serverless Inference API to query the custom fine-tuned model.
     Includes fallbacks for high availability and robust smart output parsing.
     """
@@ -26,23 +30,40 @@ class Halo:
     MODELS = llm_registry.get("huggingface", "halo_tasks")
     PRIMARY_MODEL = MODELS["default"]
     FALLBACK_MODEL = llm_registry.get("huggingface", "halo_fallback")
-    SEARCH_CHECK_MODEL = llm_registry.get("huggingface", "halo_search_check")
+
+    # Shape FileHandler and MultipleTask expect from an AI model (same names as Baymax).
+    models = {**MODELS, "file_analysis": MODELS["default"], "voice_chat": MODELS["voice"]}
+    _TOKEN_BUDGETS = {"voice": 256, "file_analysis": 2048, "coding": 2048, "text_chat": 1024}
+
+    # Used when Hugging Face cannot answer (its free credits run out every month).
+    # All three speak the OpenAI chat format, so one request function is enough.
+    BACKUP_URLS = {
+        "groq": "https://api.groq.com/openai/v1/chat/completions",
+        "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+    }
+    BACKUP_SLOTS = {"groq": "baymax_fallback", "gemini": "baymax_fallback_fast", "openrouter": "baymax_fallback"}
+    OWN_SERVER_SECONDS = 90      # a small free server needs time to wake up and to read the prompt
+    HF_PAUSE_SECONDS = 30 * 60   # do not retry a token that has no credit left on every message
 
     # Default model parameters
     DEFAULT_TEMPERATURE = 0.7
     DEFAULT_MAX_TOKENS = 1024
+    SKILL_MAX_TOKENS = 6000         # a skill can write a whole document
 
     # Ecosystem Context for Halo
     HERO_AI_UNIVERSE = """
                     Ecosystem Context (Very Important):
                     You are a specialized component within the "Heros" ecosystem. Heros is the organization that created, developed, and maintains you.
+                    Name (Very Important): this product, website and ecosystem are called "Heros" (one word, ending in s). Never call them Hero, Hero AI, HeroAI, Hero's AI or Heros AI, even when memory, earlier messages, the user's notes, code folders (hero_ai), repositories (Hero-s-AI, hero-ai) or web addresses (hero-s-ai) spell it another way: those are only file and web names. If an earlier reply used a wrong name, just use "Heros" now.
                     You are aware of your sibling AI components in this ecosystem and how users can access them:
-                    1. Baymax: The core, intelligent multi-model AI assistant handling heavy reasoning and complex tasks. Users can access Baymax directly on the Heros website's main chat interface (Login and API key required to use. Users can add keys in profile / settings / api key).
-                    2. Halo: The foundational routing model and intelligent coordinator for the ecosystem. Users can access Halo directly on the Heros website's main chat interface(Use without login).
+                    1. Baymax: The core, intelligent AI assistant handling heavy reasoning and complex tasks. Users can access Baymax directly on the Heros website's main chat interface (Login and API key required to use. Users can add keys in profile / settings / api key).
+                    2. Halo: The fast, everyday AI assistant and coordinator of the ecosystem. Users can access Halo directly on the Heros website's main chat interface(Use without login).
                     3. Zeno: The mini AI assistant browser extension that provides instant, floating access to Heros anywhere on the web. Users can download Zeno for Edge & Chrome from the Heros website's landing page.
                     4. Zuno: The built-in intelligent music assistant that controls YouTube and YouTube Music seamlessly via voice or UI. Users can access Zuno directly inside the Zeno browser extension.
-                    5. Infinsight: The advanced data analyst and RAG engine that processes and computes answers from CSV/Excel/PDF data using Pandas. Users can access Infinsight by uploading spreadsheets in the Heros web interface(need login for storing files for long term use).
+                    5. Infinsight: The data analyst assistant that processes and computes answers from CSV/Excel/PDF data using Pandas. Users can access Infinsight by uploading spreadsheets in the Heros web interface(need login for storing files for long term use).
 
+                    What they are: Baymax and Halo are AI assistants, Infinsight is a data analyst assistant, Zeno is a browser extension and Zuno is a music assistant. Never call any of them (or yourself) an AI model. They are assistants that run on language models from several providers; say so if a user asks what is behind them.
                     If a user asks about you, your creators, your capabilities, or how to use a specific feature, acknowledge your place within the Heros ecosystem, explain your sibling components, and tell them how to get or use them but only if user asks, don't tell without reason.
 
                     Global Core Directives (CRITICAL for Safety and Reasoning):
@@ -58,7 +79,7 @@ class Halo:
                     """
 
     SYSTEM_PROMPT = (
-        "You are Halo, the core AI routing engine and coordinator for the Hero's AI ecosystem. "
+        "You are Halo, the core AI routing engine and coordinator for the Heros ecosystem. "
         "You are optimized for high-efficiency, speed, and direct responses. "
         "Focus on fast coordination. For extremely complex programming, multi-file analysis, or deep logical reasoning, suggest using Baymax."
     )
@@ -111,7 +132,7 @@ class Halo:
                     - Respond directly to the user's query based on the file context.
                     - Do not hallucinate outside the provided file context."""
 
-    ZENO_PROMPT = """You are Zeno, mini model of Hero's AI, a combination of Halo and Baymax.
+    ZENO_PROMPT = """You are Zeno, the browser extension assistant of Heros, a combination of Halo and Baymax.
                     Behavioral Guidelines (ChatGPT style):
                     - Provide extremely fast, context-aware answers.
                     - Assume the user is currently browsing the web and needs quick help.
@@ -130,7 +151,7 @@ class Halo:
         **kwargs
     ):
         """
-        Initializes the Halo routing model.
+        Initializes the Halo assistant.
         
         Args:
             chat_history (list): Active conversation history. Each message is a dict with 'role' and 'content'.
@@ -147,9 +168,17 @@ class Halo:
         self._initial_steps_logged = False
         self.t_start = time.time()
 
+        # [(provider, api key)] in the order to try them
+        self.backup_keys = [(p, k) for p, k in kwargs.get("backup_keys", []) if k and p in self.BACKUP_URLS]
+        self.tools = Toolbox()         # web search only; chat_api gives it the user's skills and connectors
+        self.stream = None             # set by chat_api to show the reply while it is written
+        self.is_helper = False         # True in quick_ask, for the console
+        self.failed = False            # True when the last call produced no real answer
+        self.user_context = ""         # set by chat_api: who the user is, and what Heros remembers about them
+
         self.clients = []
         if hf_key:
-            self.clients.append(InferenceClient(token=hf_key.strip("'\" ")))
+            self.clients.append(self._hf_client(hf_key))
         else:
             # Securely retrieve Hugging Face authentication tokens from environment
             hf_token_1 = os.getenv("HF_TOKEN_1")
@@ -161,20 +190,96 @@ class Halo:
                 hf_token_1 = os.getenv("HF_TOKEN")
                 
             if hf_token_1:
-                self.clients.append(InferenceClient(token=hf_token_1.strip("'\" ")))
+                self.clients.append(self._hf_client(hf_token_1))
             if hf_token_2:
-                self.clients.append(InferenceClient(token=hf_token_2.strip("'\" ")))
+                self.clients.append(self._hf_client(hf_token_2))
             if hf_token_3:
-                self.clients.append(InferenceClient(token=hf_token_3.strip("'\" ")))
+                self.clients.append(self._hf_client(hf_token_3))
                 
-        if not self.clients:
+        # Halo v2.2 is our own fine-tuned model on our own server: {"url", "key", "model"}
+        self.own_server = kwargs.get("own_server")
+
+        if not self.clients and not self.backup_keys and not self.own_server:
             logger.error("Halo initialization failed: Hugging Face API key is missing.")
             raise ImproperlyConfigured("Hugging Face API key is missing. Please add it to your configuration.")
         
-        logger.info(
-            "Halo routing engine initialized. Fallback: %s",
-            self.FALLBACK_MODEL
-        )
+
+    @staticmethod
+    def _hf_client(token: str) -> InferenceClient:
+        return InferenceClient(token=token.strip("'\" "), timeout=60)
+
+    @staticmethod
+    def _pause_key(client) -> str:
+        return "halo_hf_paused_" + hashlib.sha256(str(client.token).encode()).hexdigest()[:24]
+
+    def _call_backup(self, call, messages: list, max_tokens: int, temperature: float) -> str | None:
+        """Ask Groq / Gemini / OpenRouter with the same prompt. Returns None if none of them answers."""
+        for provider, api_key in self.backup_keys:
+            for model in llm_registry.get(provider, self.BACKUP_SLOTS[provider])[:3]:
+                call.trying(provider, model, "backup key")
+                try:
+                    r = requests.post(
+                        self.BACKUP_URLS[provider],
+                        headers={"Authorization": f"Bearer {api_key}"},
+                        # Reasoning models spend tokens before they answer, so very small limits return nothing.
+                        json={"model": model, "messages": messages, "temperature": temperature,
+                              "max_tokens": max(max_tokens, 1024), **({"stream": True} if self.stream else {})},
+                        timeout=40,
+                        stream=bool(self.stream),
+                    )
+                    if r.status_code == 200 and self.stream:
+                        with self.stream.attempt() as attempt:
+                            content = attempt.read_openai(r, 40)
+                        if content:
+                            call.won(content)
+                            return content
+                    elif r.status_code == 200:
+                        content = r.json()["choices"][0]["message"].get("content")
+                        if content:
+                            call.won(content)
+                            return content
+                    call.failed("empty answer" if r.status_code == 200 else r.text, r.status_code)
+                    if r.status_code in (401, 403):
+                        break       # this key is refused, so its other models would be too
+                except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as e:
+                    call.failed(type(e).__name__)
+        return None
+
+    def _ai_call(self, messages, will_try):
+        text = messages[-1]["content"]
+        return trace.AiCall(
+            trace.HELPER if self.is_helper else trace.ROUTER if ROUTER_TEXT in text else trace.FINAL, helper=self.is_helper,
+            Will_try=will_try)
+
+    def _call_own_server(self, messages: list, max_tokens: int, temperature: float, task: str) -> str:
+        """Ask Halo v2.2. No other model answers in its place, so the user always knows who replied."""
+        server, content = self.own_server, None
+        call = self._ai_call(messages, "own server")
+        call.trying("own server", server["model"])
+        try:
+            r = requests.post(
+                server["url"],
+                headers={"Authorization": f"Bearer {server['key']}"} if server["key"] else {},
+                json={"model": server["model"], "messages": messages, "temperature": temperature,
+                      "max_tokens": max_tokens, "stream": bool(self.stream)},
+                timeout=(10, self.OWN_SERVER_SECONDS),
+                stream=bool(self.stream),
+            )
+            if r.status_code != 200:
+                call.failed(r.text, r.status_code)
+            elif self.stream:
+                with self.stream.attempt() as attempt:
+                    content = attempt.read_openai(r, self.OWN_SERVER_SECONDS)
+            else:
+                content = r.json()["choices"][0]["message"].get("content")
+            if content:
+                call.won(content)
+            elif r.status_code == 200:
+                call.failed("empty answer", 200)
+        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as e:
+            call.failed(type(e).__name__)
+        self.failed = not content
+        return content or "Halo v2.2 is not reachable right now. Please try again in a minute, or switch to Halo 3.6 or Baymax."
 
     def parse_smart_output(self, text: str) -> dict | str:
         """
@@ -215,19 +320,6 @@ class Halo:
         self._initial_steps_logged = True
         self.t_start = time.time()
         
-        # 1. DB lookup
-        logger.info("DB lookup: %.3fs", getattr(self, "db_lookup_time", 0.0))
-        
-        # 2. Which model
-        model_name = "Halo"
-        if task.startswith("zeno"):
-            model_name = "Zeno (Halo)"
-        logger.info("Model: %s | temporary=%s | superuser=%s | raw_history_len=%d", 
-                    model_name, self.temporary, self.is_superuser, len(self.chat_history))
-        
-        # 3. Which task
-        active_history = self.chat_history[-10:] if self.chat_history else []
-        logger.info("Task: %s | active_history=%d", task, len(active_history))
 
     def _call_inference_api(
         self,
@@ -247,63 +339,72 @@ class Halo:
         Returns:
             str: Generated model output.
         """
+        if self.stream:
+            self.stream.new_round()
+        if self.own_server:
+            return self._call_own_server(messages, max_tokens, temperature, task)
         primary_model = self.MODELS.get(task, self.MODELS["default"])
         models_to_try = [primary_model, self.FALLBACK_MODEL]
         
-        # 6. Primary LLM model name
-        logger.info("Primary LLM model name: %s", primary_model)
-        
+        resting = sum(bool(cache.get(self._pause_key(c))) for c in self.clients)
+        call = self._ai_call(messages, " > ".join(
+            ([f"huggingface ({len(self.clients) - resting} keys)"] if resting < len(self.clients) else [])
+            + [f"{p} (backup key)" for p in dict.fromkeys(p for p, _ in self.backup_keys)]))
+        if resting:
+            trace.line(f"Hugging Face  : {resting} of {len(self.clients)} keys have no credit, skipped for up to 30 minutes")
+
         winner = None
-        fallback_models_printed = False
+        content = ""
+        out_of_credit = False
         
         for model in models_to_try:
-            # If we fall back to the fallback model, log fallback model list
-            if model == self.FALLBACK_MODEL and not fallback_models_printed:
-                logger.info("Primary model failed. Fallback LLM model names: %s", self.FALLBACK_MODEL)
-                fallback_models_printed = True
-                
             for i, client in enumerate(self.clients):
-                client_id = f"Token_{i+1}"
-                t0 = time.time()
+                if cache.get(self._pause_key(client)):
+                    out_of_credit = True
+                    continue
+                call.trying("huggingface", model, f"key {i + 1}")
                 try:
-                    if model == self.FALLBACK_MODEL:
-                        logger.info("Trying fallback model: %s (using %s)", model, client_id)
+                    request = dict(model=model, messages=messages, max_tokens=max_tokens, temperature=temperature)
+                    if self.stream:
+                        with self.stream.attempt() as attempt:
+                            for chunk in client.chat_completion(**request, stream=True):
+                                piece = chunk.choices[0].delta.content if chunk.choices else None
+                                if piece:
+                                    attempt.add(piece)
+                            content = attempt.finish()
                     else:
-                        logger.info("Trying primary model: %s (using %s)", model, client_id)
-                        
-                    response = client.chat_completion(
-                        model=model,
-                        messages=messages,
-                        max_tokens=max_tokens,
-                        temperature=temperature
-                    )
-                    # 7. Success (Winner)
-                    if model == self.FALLBACK_MODEL:
-                        logger.info("Winner: fallback model: %s | status code: 200", model)
-                    else:
-                        logger.info("Winner: %s | status code: 200", model)
+                        content = client.chat_completion(**request).choices[0].message.content
+                    if not content:
+                        call.failed("empty answer", 200)
+                        continue
+                    call.won(content)
                     winner = model
                     break
                     
-                except BadRequestError as e:
-                    logger.warning("Model (%s) rejected request via %s | status code: 400. Error: %s", model, client_id, str(e))
-                except OverloadedError as e:
-                    logger.warning("Model (%s) is overloaded via %s | status code: 503. Error: %s", model, client_id, str(e))
                 except HfHubHTTPError as e:
                     status_code = getattr(e.response, "status_code", None)
-                    logger.warning("HTTP error %s on Model (%s) via %s. Error: %s", status_code, model, client_id, str(e))
+                    call.failed(e, status_code)
+                    if status_code == 402:
+                        out_of_credit = True
+                        cache.set(self._pause_key(client), True, self.HF_PAUSE_SECONDS)
                 except Exception as e:
-                    logger.error("Unexpected exception querying Model (%s) via %s. Error: %s", model, client_id, str(e))
+                    call.failed(str(e) or type(e).__name__)
             
             if winner:
                 break
-                
-        elapsed = time.time() - self.t_start
-        logger.info("Total time taken: %.3fs", elapsed)
-        logger.info("----------------------------------------------------------")
-        
-        if winner:
-            return response.choices[0].message.content or ""
+
+        if not winner:
+            content = self._call_backup(call, messages, max_tokens, temperature)
+
+        self.failed = not content
+        if content:
+            return content
+        call.gave_up()
+        if out_of_credit:
+            return (
+                "Halo's free Hugging Face credits are used up for this month. Add a **Gemini** or **Groq** key in "
+                "profile / settings / api key and Halo will use it instead, or switch to Baymax."
+            )
         return "The Halo routing service is currently unavailable after trying all fallbacks. Please try again shortly."
 
     def _build_system_prompt(self, base_prompt: str, task: str) -> str:
@@ -334,7 +435,8 @@ class Halo:
         if task in ("voice_chat", "voice", "zeno_voice"):
             voice_universe = """
                     Ecosystem Context (Voice Mode):
-                    You are part of the Hero's AI ecosystem (which includes siblings Baymax, Halo, Zeno browser extension, Zuno music, and Infinsight analysis).
+                    You are part of the Heros ecosystem (which includes siblings Baymax, Halo, Zeno browser extension, Zuno music, and Infinsight analysis).
+                    Its name is "Heros", one word: never say Hero, Hero AI, HeroAI or Hero's AI, whatever memory or earlier messages say.
                     If asked about capabilities or creators, give a single, very brief conversational sentence summary. Do NOT list sibling details, do NOT use lists, and do NOT use markdown.
                     """
             prompt += "\n\n" + voice_universe
@@ -343,7 +445,7 @@ class Halo:
 
         import datetime
         current_date_str = datetime.datetime.now().strftime("%A, %B %d, %Y")
-        return f"Today's Date: {current_date_str}\n\n{prompt}"
+        return f"Today's Date: {current_date_str}\n\n{prompt}\n\n{self.user_context}".rstrip()
 
     def _execute_query(
         self,
@@ -388,117 +490,64 @@ class Halo:
     # Mirrors the router-style API interface expected by Django views/services.
     # =========================================================================
 
-    def _enrich_with_web_search(self, text: str) -> str:
-        import concurrent.futures
-        from backend.models_task.web_search import _search_duckduckgo, _search_wikipedia, _plain_summary
-        from backend.models_task.query_rewriter import rewrite_query_for_search
-        
-        timeout_val = 4.0 if getattr(self, "is_fast", False) else 10.0
-        
-        ddg_results = []
-        wiki_summary = ""
-        rewritten_query = text
-        
-        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
-            future_ddg = executor.submit(_search_duckduckgo, text, 5)
-            future_wiki = executor.submit(_search_wikipedia, text, 5)
-            future_preprocess = executor.submit(rewrite_query_for_search, text, self.chat_history, "")
-            
-            try:
-                ddg_results = future_ddg.result(timeout=timeout_val)
-            except Exception as e:
-                logger.error("[web_search_enrich] DDG failed: %s", e)
-                
-            try:
-                wiki_summary = future_wiki.result(timeout=timeout_val)
-            except Exception as e:
-                logger.error("[web_search_enrich] Wiki failed: %s", e)
-                
-            try:
-                rewritten_query = future_preprocess.result(timeout=timeout_val)
-            except Exception as e:
-                logger.error("[web_search_enrich] Preprocess failed: %s", e)
-                rewritten_query = text
-                
-        answer = _plain_summary(rewritten_query, ddg_results, wiki_summary)
-        
-        if answer and not answer.startswith("No results"):
-            system_note = (
-                "System Instruction: Below is some retrieved Live Data related to the user query.\n"
-                "1. If the user message needs live or current data, use this Live Data to answer.\n"
-                "2. Otherwise, ignore the Live Data and reply normally.\n"
-                "3. If you use the Live Data, do NOT mention 'Wikipedia', 'DuckDuckGo', search results, or provide any URLs/links unless the user explicitly asks for them."
-            )
-            return f"{system_note}\n\nLive Data:\n{answer}\n\nUser Message: {text}"
-            
-        return text
+    def _with_fallback(self, primary_model: str, text: str, max_tokens: int, fallback_key: str = "fallback",
+                       task: str = "text_chat", current_files: list = None) -> str:
+        """Same entry point as Baymax._with_fallback, used by FileHandler and MultipleTask."""
+        if current_files:
+            return self.handle_file(text, current_files)    # Halo's models read text, not attachments
+        prompts = {"file_analysis": self.FILE_PROMPT, "voice": self.VOICE_PROMPT, "coding": self.CODING_PROMPT}
+        return self._execute_query(
+            text, system_prompt_override=prompts.get(task, self.TEXT_PROMPT), max_tokens=max_tokens, task=task)
 
-    def _agentic_search_check(self, user_text: str) -> str | None:
-        """
-        Ultra-fast Pre-Router / Orchestrator for Halo using Hugging Face.
-        """
-        from backend.utils import is_greeting_or_smalltalk
-        if is_greeting_or_smalltalk(user_text):
-            return None
+    def quick_ask(self, prompt: str, history: bool = False, max_tokens: int = 1024) -> str:
+        """A short AI call for a decision in between. The page does not see it."""
+        helper = copy.copy(self)        # several of these can run at the same time
+        helper.stream = None
+        helper.own_server = None        # the normal Halo decides, so v2.2 only has the reply to write
+        helper.user_context = ""
+        helper.is_helper = True
+        helper.chat_history = [{**m, "content": (m["content"] or "")[:600]} for m in (self.chat_history or [])[-2:] if history]
+        reply = helper._execute_query(prompt, max_tokens=max_tokens, temperature=0.1)
+        return "" if helper.failed else reply
 
-        if not getattr(self, "clients", None) or not self.clients:
-            return None
-            
-        prompt = (
-            "You are an intent classification engine. Read the user's message.\n"
-            "Does the user's message require a live web search to answer accurately (e.g., latest news, current events, recent releases, live prices, or real-time facts)?\n"
-            "If YES: Output ONLY the exact search query you would use. Do not explain.\n"
-            "If NO: Output exactly the word 'NONE'."
-        )
-        
-        try:
-            client = self.clients[0]
-            messages = [
-                {"role": "system", "content": prompt},
-                {"role": "user", "content": user_text}
-            ]
-            response = client.chat_completion(
-                model=self.SEARCH_CHECK_MODEL,
-                messages=messages,
-                max_tokens=50,
-                temperature=0.0
-            )
-            ans = response.choices[0].message.content.strip()
-            return ans if ans.upper() != "NONE" else None
-        except Exception as e:
-            logger.warning(f"Halo Orchestrator failed: {e}")
-            return None
+    def _answer_or_search(self, text: str, search_on: bool = False, voice: bool = False,
+                          final_task: str = "web_search", **query) -> str:
+        """One AI call that either answers directly or asks for a web search (see search_router)."""
+        prompt = self.tools.with_router(text, search_on)        # may pick a skill
+        if self.tools.skill or self.tools.file:
+            query["max_tokens"] = max(query.get("max_tokens", 0), self.SKILL_MAX_TOKENS)
+        response = self._execute_query(prompt, **query)
+        search_query = None if self.failed else self.tools.query(response, text, search_on)
+        if not search_query:
+            return response
+        return self.handle_websearch(text, search_query=search_query, voice=voice, task=final_task)
 
     def handle_text(self, text: str) -> str:
         """Processes general conversational text queries."""
         try:
-            # 1. Agentic Orchestrator Check
-            search_query = self._agentic_search_check(text)
-            if search_query:
-                logger.info(f"Halo Agentic Orchestrator triggered search: {search_query}")
-                return self.handle_websearch(text, search_query=search_query)
-
-            enriched_text = text
-            return self._execute_query(enriched_text, system_prompt_override=self.TEXT_PROMPT, task="text_chat")
+            return self._answer_or_search(text, system_prompt_override=self.TEXT_PROMPT, task="text_chat")
         except Exception as e:
             logger.error("Exception in Halo handle_text: %s", e)
+            self.failed = True
             return "An error occurred while routing your text request."
 
     def handle_coding(self, text: str) -> str:
         """Processes technical programming and code generation queries."""
         try:
             # Keep higher generation limit for code files
-            return self._execute_query(text, system_prompt_override=self.CODING_PROMPT, max_tokens=2048, task="coding")
+            return self._answer_or_search(
+                text, final_task="coding", system_prompt_override=self.CODING_PROMPT, max_tokens=2048, task="coding")
         except Exception as e:
             logger.error("Exception in Halo handle_coding: %s", e)
             return "An error occurred while routing your programming request."
 
-    def handle_voice_chat(self, text: str) -> str:
+    def handle_voice_chat(self, text: str, search_on: bool = False) -> str:
         """Processes casual queries; returns concise responses for Voice TTS."""
         try:
             # Voice needs highly concise and fast generation limits
-            enriched_text = text
-            return self._execute_query(enriched_text, system_prompt_override=self.VOICE_PROMPT, max_tokens=150, temperature=0.6, task="voice")
+            return self._answer_or_search(
+                text, search_on, voice=True,
+                system_prompt_override=self.VOICE_PROMPT, max_tokens=150, temperature=0.6, task="voice")
         except Exception as e:
             logger.error("Exception in Halo handle_voice_chat: %s", e)
             return "An error occurred in voice communication routing."
@@ -507,56 +556,39 @@ class Halo:
         """Processes audio transcribed voice messages."""
         return self.handle_voice_chat(text)
 
-    def handle_websearch(self, text: str, search_query: str = None) -> str:
-        """Processes search query generation and information synthesis tasks."""
+    def handle_websearch(self, text: str, search_query: str = None, voice: bool = False, task: str = "web_search") -> str:
+        """
+        Answers from the web. Without `search_query` the user has the web search button on, and
+        the first AI call decides whether this message needs the web at all.
+        """
         try:
-            from backend.models_task.web_search import perform_web_search
-            
-            query_to_search = search_query if search_query else text
-            
-            from backend.utils import is_greeting_or_smalltalk
-            if search_query is not None and is_greeting_or_smalltalk(query_to_search):
-                logger.info("[handle_websearch] query is conversational greeting/small talk. Bypassing background search.")
-                return self._execute_query(text, system_prompt_override=self.TEXT_PROMPT, task="text_chat")
+            if search_query is None:
+                return self._answer_or_search(
+                    text, search_on=True, system_prompt_override=self.TEXT_PROMPT, task="text_chat")
 
-            # 4. Web search started
-            logger.info("Web search started for: %r", query_to_search[:80])
-            
-            answer, rewritten_query = perform_web_search(query_to_search, gemini_key="", chat_history=self.chat_history)
-            
-            if answer and not answer.startswith("No results"):
-                # 5. Web search results found
-                logger.info("Web search successfully retrieved: %r", answer[:80])
-                enriched_text = f"Web Search Results:\n{answer}\n\nUser Query: {rewritten_query}"
-            else:
-                logger.info("Web search returned no results.")
-                enriched_text = rewritten_query
-                
-            return self._execute_query(enriched_text, system_prompt_override=self.WEB_SEARCH_PROMPT, task="web_search")
+            def final(prompt):
+                if voice:
+                    return self._execute_query(
+                        prompt, system_prompt_override=self.VOICE_PROMPT, max_tokens=150, temperature=0.6, task="voice")
+                if task == "coding":
+                    return self._execute_query(
+                        prompt, system_prompt_override=self.CODING_PROMPT, max_tokens=2048, task="coding")
+                if self.tools.skill or self.tools.file:     # the skill says how to answer, not the web search prompt
+                    return self._execute_query(
+                        prompt, system_prompt_override=self.TEXT_PROMPT, max_tokens=self.SKILL_MAX_TOKENS, task="text_chat")
+                return self._execute_query(
+                    prompt, system_prompt_override=self.WEB_SEARCH_PROMPT, temperature=0.3, task="web_search")
+
+            return self.tools.answer(search_query, text, final)
         except Exception as e:
             logger.error("Exception in Halo handle_websearch: %s", e)
+            self.failed = True
             return "An error occurred in web search synthesis routing."
 
     def handle_zeno_plus(self, text: str) -> str:
         """Processes premium float overlay extension queries."""
         try:
-            from backend.models_task.web_search import perform_web_search
-            from backend.utils import is_greeting_or_smalltalk
-            
-            if is_greeting_or_smalltalk(text):
-                logger.info("[handle_zeno_plus] query is greeting/small talk. Bypassing search.")
-                enriched_text = text
-            else:
-                logger.info("[handle_zeno_plus] Executing web search task internally...")
-                answer, rewritten_query = perform_web_search(text, gemini_key="", chat_history=self.chat_history)
-                if answer and not answer.startswith("No results"):
-                    logger.info("[handle_zeno_plus] Web search successfully retrieved context")
-                    enriched_text = f"Web Search Results:\n{answer}\n\nUser Query: {rewritten_query}"
-                else:
-                    logger.info("[handle_zeno_plus] Web search returned no results")
-                    enriched_text = rewritten_query
-                    
-            return self._execute_query(enriched_text, system_prompt_override=self.ZENO_PROMPT, task="zeno_plus")
+            return self._answer_or_search(text, system_prompt_override=self.ZENO_PROMPT, task="zeno_plus")
         except Exception as e:
             logger.error("Exception in Halo handle_zeno_plus: %s", e)
             return "An error occurred in Zeno Plus routing."
@@ -564,23 +596,8 @@ class Halo:
     def handle_zeno_eco(self, text: str) -> str:
         """Processes eco-friendly/light extension routing queries."""
         try:
-            from backend.models_task.web_search import perform_web_search
-            from backend.utils import is_greeting_or_smalltalk
-            
-            if is_greeting_or_smalltalk(text):
-                logger.info("[handle_zeno_eco] query is greeting/small talk. Bypassing search.")
-                enriched_text = text
-            else:
-                logger.info("[handle_zeno_eco] Executing web search task internally...")
-                answer, rewritten_query = perform_web_search(text, gemini_key="", chat_history=self.chat_history)
-                if answer and not answer.startswith("No results"):
-                    logger.info("[handle_zeno_eco] Web search successfully retrieved context")
-                    enriched_text = f"Web Search Results:\n{answer}\n\nUser Query: {rewritten_query}"
-                else:
-                    logger.info("[handle_zeno_eco] Web search returned no results")
-                    enriched_text = rewritten_query
-                    
-            return self._execute_query(enriched_text, system_prompt_override=self.ZENO_PROMPT, max_tokens=512, task="zeno_eco")
+            return self._answer_or_search(
+                text, system_prompt_override=self.ZENO_PROMPT, max_tokens=512, task="zeno_eco")
         except Exception as e:
             logger.error("Exception in Halo handle_zeno_eco: %s", e)
             return "An error occurred in Zeno Eco routing."
@@ -588,7 +605,9 @@ class Halo:
     def handle_zeno_voice(self, text: str) -> str:
         """Processes browser extension voice controller actions."""
         try:
-            return self._execute_query(text, system_prompt_override=self.ZENO_PROMPT, max_tokens=150, temperature=0.6, task="zeno_voice")
+            # Like voice chat: one routing call, so a spoken question can use a connector or the web too
+            return self._answer_or_search(
+                text, voice=True, system_prompt_override=self.ZENO_PROMPT, max_tokens=150, temperature=0.6, task="zeno_voice")
         except Exception as e:
             logger.error("Exception in Halo handle_zeno_voice: %s", e)
             return "An error occurred in Zeno Voice routing."

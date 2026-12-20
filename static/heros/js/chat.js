@@ -112,19 +112,45 @@ async function getJsonResponse(res) {
   return await res.json();
 }
 
+/* Each saved chat has its own address: /chat/<id>. "/" is a new chat. */
+const CHAT_PATH = /^\/chat\/([0-9a-f-]{36})\/?$/i;
+function _chatIdFromUrl() {
+  const m = location.pathname.match(CHAT_PATH);
+  return m ? m[1].toLowerCase() : null;
+}
+function _setChatUrl(id, replace = false) {
+  const want = id ? `/chat/${id}` : '/';
+  if (location.pathname === want) return;
+  history[replace ? 'replaceState' : 'pushState']({ chatId: id || null }, '', want);
+}
+window.addEventListener('popstate', () => {
+  if (!currentUser) return;
+  const id = _chatIdFromUrl();
+  if (id) { if (id !== currentSessionId) loadChatMessages(id, { push: false }); }
+  else if (currentSessionId) newChat({ push: false });
+});
+
 /* ════════ NOTIFICATION SYSTEM ════════ */
-function showNotification(message, type = 'info') {
+function showNotification(message, type = 'info', action = null, duration = 3000) {
   const existing = document.querySelector('.custom-notification');
   if (existing) existing.remove();
   const notification = document.createElement('div');
   notification.className = `custom-notification ${type}`;
   notification.textContent = message;
+  if (action) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'notif-action';
+    btn.textContent = action.label;
+    btn.onclick = () => { notification.remove(); action.run(); };
+    notification.appendChild(btn);
+  }
   document.body.appendChild(notification);
   setTimeout(() => notification.classList.add('show'), 10);
   setTimeout(() => {
     notification.classList.remove('show');
     setTimeout(() => notification.remove(), 300);
-  }, 3000);
+  }, duration);
 }
 
 /* ════════ CUSTOM CONFIRM DIALOG ════════ */
@@ -236,7 +262,7 @@ function toggleSetting(settingName) {
   if (settingName === 'autoReadResponses') {
     isMuted = !userSettings.autoReadResponses;
     _syncMuteBtn();
-    if (isMuted) window.speechSynthesis?.cancel();
+    if (isMuted) stopReading();
   }
   if (settingName === 'compactLayout') {
     document.body.classList.toggle('compact-mode', userSettings.compactLayout);
@@ -250,8 +276,19 @@ function toggleSetting(settingName) {
       loadChatHistory();
     }
   }
-  const storageKey = 'hero-' + settingName.replace(/([A-Z])/g, (m) => '-' + m.toLowerCase());
+  // Same names _loadDisplaySettings reads
+  const storageKey = { autoReadResponses: 'hero-auto-read', syntaxHighlighting: 'hero-syntax-highlight',
+    enableCustomInstructions: 'hero-custom-inst' }[settingName]
+    || 'hero-' + settingName.replace(/([A-Z])/g, (m) => '-' + m.toLowerCase());
   localStorage.setItem(storageKey, JSON.stringify(userSettings[settingName]));
+  if (settingName === 'enableCustomInstructions' && currentUser) {
+    // The server builds the prompt, so it must know
+    fetch('/api/user/settings', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrfToken() },
+      body: JSON.stringify({ enable_custom_instructions: userSettings.enableCustomInstructions })
+    }).catch(() => showNotification('Could not save this setting', 'error'));
+  }
   const btn = document.querySelector(`[data-setting="${settingName}"]`);
   if (btn) {
     btn.style.transition = 'background 0.22s, transform 0.12s';
@@ -311,7 +348,7 @@ function toggleMute() {
   localStorage.setItem('hero-auto-read', JSON.stringify(userSettings.autoReadResponses));
   _syncMuteBtn();
   _syncSettingsUI();
-  if (isMuted) window.speechSynthesis?.cancel();
+  if (isMuted) stopReading();
   showNotification(isMuted ? 'AI voice muted' : 'AI voice unmuted', 'info');
 }
 
@@ -326,7 +363,9 @@ function _syncMuteBtn() {
 }
 
 /* ════════ AUTHENTICATION ════════ */
-function handleGoogleAuth(flow) { window.location.href = `/auth/google?flow=${flow || 'signin'}`; }
+function handleGoogleAuth(flow) {
+  window.location.href = `/auth/google?flow=${flow || 'signin'}${_afterLogin ? '&next=' + encodeURIComponent(_afterLogin) : ''}`;
+}
 
 // Handle auth page loads with URL parameters
 window.addEventListener('DOMContentLoaded', () => {
@@ -350,10 +389,10 @@ window.addEventListener('DOMContentLoaded', () => {
     if (googleSetupForm) googleSetupForm.style.display = 'flex';
 
     // Remove query param cleanly
-    window.history.replaceState({}, document.title, "/");
+    window.history.replaceState({}, document.title, location.pathname);
   } else if (error) {
     showNotification(error.replace(/\+/g, ' '), 'error');
-    window.history.replaceState({}, document.title, "/");
+    window.history.replaceState({}, document.title, location.pathname);
     showAuthScreen();
     switchAuthTab('signup');
   }
@@ -395,7 +434,7 @@ async function handleGoogleSetup() {
       hasExistingApiKeys = false;
       hasGroqKey = false;
       setTimeout(() => {
-        showConfirm('API keys are required to use Hero\'s AI. Would you like to configure them now?',
+        showConfirm('API keys are required to use Heros. Would you like to configure them now?',
           () => openApiKeys(), null, 'Configure Keys', 'Later');
       }, 500);
     } else { showNotification(data.message || 'Setup failed', 'error'); }
@@ -403,6 +442,9 @@ async function handleGoogleSetup() {
 }
 
 async function checkSession() {
+  // A link to a chat: show that a chat is coming, not the welcome screen
+  let uncover = null;
+  if (_chatIdFromUrl()) { _setEmptyState(false); uncover = HerosShell.coverWithSkeleton(document.querySelector('.chat-stage')); }
   try {
     const res  = await fetch('/api/auth/check-session', { method: 'GET', credentials: 'include' });
     const data = await getJsonResponse(res);
@@ -415,7 +457,7 @@ async function checkSession() {
       if (!data.user.has_api_keys) {
         setTimeout(() => {
           showConfirm(
-            'API keys are required to use Hero\'s AI. Would you like to configure them now?',
+            'API keys are required to use Heros. Would you like to configure them now?',
             () => openSettings('apikeys'), null, 'Configure Keys', 'Later'
           );
         }, 3000);
@@ -427,6 +469,8 @@ async function checkSession() {
     console.error('Session check failed:', err);
     handleLoggedOutState();
   }
+  if (uncover) { uncover(); if (!currentUser) _setEmptyState(true); }
+  _askLoginFromUrl();
   const searchBtn = $('searchToggleBtn');
   if (searchBtn) {
     searchBtn.classList.toggle('active', isSearchMode);
@@ -434,13 +478,27 @@ async function checkSession() {
   onModelChange(); // Init UI based on default model
 }
 
+/* Zuno and Platform send guests here with "/?login=zuno": say why, and go there after the sign-in */
+let _afterLogin = '';
+function _askLoginFromUrl() {
+  const page = { zuno: ['Zuno', '/zuno/'], platform: ['the Heros Platform', '/platform/'] }[new URLSearchParams(location.search).get('login')];
+  if (!page) return;
+  history.replaceState(history.state, '', location.pathname);
+  if (currentUser) return;
+  showAuthScreen(`Sign in or create a free account to open ${page[0]}.`);
+  switchAuthTab('login');
+  _afterLogin = page[1];
+}
+
 function _setAuthedUI(isAuthed) {
   document.body.classList.toggle('is-authed', !!isAuthed);
+  document.body.classList.remove('session-loading');
   window.HerosShell?.syncModelPicker();
 }
 
 function handleLoggedOutState() {
   _setAuthedUI(false);
+  renderChatHistory([]);
   const rowIn = $('userInfoRowLoggedIn'); if (rowIn) rowIn.style.display = 'none';
   const rowOut = $('userInfoRowLoggedOut'); if (rowOut) rowOut.style.display = 'flex';
 
@@ -472,16 +530,17 @@ function _resetGuestTools() {
 }
 
 /* Guests trying a login-only feature */
-function requireLogin(feature) {
+function requireLogin(feature, needs = '') {
   if (currentUser) return false;
   closePlusMenu?.();
-  showNotification(`${feature} is available after you log in.`, 'info');
-  showAuthScreen(); switchAuthTab('login');
+  showAuthScreen(`${feature} needs a free account${needs}.`); switchAuthTab('login');
   return true;
 }
 
-function showAuthScreen() {
-  const auth = $('authScreen');
+/* reason: shown under the title instead of the usual text */
+function showAuthScreen(reason = '') {
+  const auth = $('authScreen'), sub = $('authSub');
+  if (sub) { sub.dataset.usual ||= sub.textContent; sub.textContent = reason || sub.dataset.usual; }
   if (auth) {
     auth.classList.add('active');
     setTimeout(() => (auth.querySelector('.auth-form:not([style*="none"]) input') || {}).focus?.(), 60);
@@ -489,6 +548,7 @@ function showAuthScreen() {
 }
 
 function hideAuthScreen() {
+  _afterLogin = '';
   const auth = $('authScreen');
   if (auth) auth.classList.remove('active');
 }
@@ -518,7 +578,7 @@ async function handleSignup() {
       hasGroqKey = false;
       updateFastModeDefault();
       setTimeout(() => {
-        showConfirm('API keys are required to use Hero\'s AI. Would you like to configure them now?',
+        showConfirm('API keys are required to use Heros. Would you like to configure them now?',
           () => openApiKeys(), null, 'Configure Keys', 'Later');
       }, 500);
     } else { showNotification(data.message || 'Signup failed', 'error'); }
@@ -549,7 +609,7 @@ async function handleLogin() {
       updateFastModeDefault();
       if (!data.user.has_api_keys) {
         setTimeout(() => {
-          showConfirm('API keys are required to use Hero\'s AI. Would you like to configure them now?',
+          showConfirm('API keys are required to use Heros. Would you like to configure them now?',
             () => openApiKeys(), null, 'Configure Keys', 'Later');
         }, 500);
       }
@@ -558,6 +618,7 @@ async function handleLogin() {
 }
 
 function loginUser(user) {
+  if (_afterLogin) { window.location.href = _afterLogin; return; }
   hasExistingApiKeys = !!user.has_api_keys;
   hasGroqKey = !!user.has_groq_key;
 
@@ -570,7 +631,7 @@ function loginUser(user) {
   const modelSelect = $('modelSelect');
   if (modelSelect) {
       Array.from(modelSelect.options).forEach(opt => opt.disabled = false);
-      if (modelSelect.value === 'Halo') {
+      if (modelSelect.value.startsWith('Halo')) {
           modelSelect.value = 'Baymax';
           onModelChange();
       }
@@ -593,12 +654,26 @@ function loginUser(user) {
   _loadDisplaySettings();
   loadUserSettings();
   loadChatHistory();
+  const urlChat = _chatIdFromUrl();
+  if (urlChat && urlChat !== currentSessionId) loadChatMessages(urlChat, { push: false });
   _syncMuteBtn();
+  _openSettingsFromUrl();
+}
+
+/* "/?settings=memory" opens that page of the settings; Infinsight links here */
+function _openSettingsFromUrl() {
+  const [page, tab] = (new URLSearchParams(location.search).get('settings') || '').split('-');
+  if (!page) return;
+  history.replaceState(history.state, '', location.pathname);
+  if (!/^[a-z]+$/.test(page) || !$('spanel-' + page)) return;
+  openSettings(page);
+  if (page === 'tools' && ['skills', 'connectors', 'mcp'].includes(tab)) switchToolsTab(tab);
 }
 
 async function handleLogout() {
   showConfirm('Are you sure you want to logout?', async () => {
     try {
+      await _finishDelete();      // while we are still logged in
       const res  = await fetch('/api/auth/logout', { 
         method: 'POST', 
         headers: { 'X-CSRFToken': getCsrfToken() },
@@ -606,26 +681,33 @@ async function handleLogout() {
       });
       const data = await getJsonResponse(res);
       if (data.status === 'success') {
-        currentUser = null; closeUserMenu();
-        handleLoggedOutState();
-        _syncSettingsUI();
-        messages = []; attachedFiles = []; hasExistingApiKeys = false; hasGroqKey = false;
-        updateFastModeDefault();
-        currentSessionId = null;
-        const md = $('messages'), ws = $('welcomeScreen'), ap = $('attachPreviewRow');
-        if (md) { md.innerHTML = ''; md.style.display = 'none'; }
-        if (ws) { ws.classList.remove('chat-bg'); ws.style.display = ''; }
-        if (ap) ap.innerHTML = '';
-        _setEmptyState(true);
-        const hl = $('historyList');
-        if (hl) hl.innerHTML = '<div class="history-item active"><i class="fa-regular fa-message"></i>Welcome chat</div>';
-        showAuthScreen();
-        const le = $('loginEmail'), lp = $('loginPassword');
-        if (le) le.value = ''; if (lp) lp.value = '';
+        _resetToLoggedOut();
+        const inp = $('chatInput');
+        if (inp) { inp.value = ''; toggleSendBtn(); }     // also forgets the saved draft
         showNotification('Logged out successfully', 'success');
       }
     } catch (err) { showNotification('Error: ' + err.message, 'error'); }
   }, null, 'Logout', 'Cancel');
+}
+
+/* Clears the page after a logout or an expired session */
+function _resetToLoggedOut() {
+  currentUser = null; closeUserMenu();
+  handleLoggedOutState();
+  _syncSettingsUI();
+  messages = []; attachedFiles = []; chatList = []; hasExistingApiKeys = false; hasGroqKey = false;
+  updateFastModeDefault();
+  currentSessionId = null;
+  _setChatUrl(null, true);
+  const md = $('messages'), ws = $('welcomeScreen'), ap = $('attachPreviewRow');
+  if (md) { md.innerHTML = ''; md.style.display = 'none'; }
+  if (ws) { ws.classList.remove('chat-bg'); ws.style.display = ''; }
+  if (ap) ap.innerHTML = '';
+  _setEmptyState(true);
+  _setTempChat(false);
+  showAuthScreen();
+  const le = $('loginEmail'), lp = $('loginPassword');
+  if (le) le.value = ''; if (lp) lp.value = '';
 }
 
 function switchAuthTab(tab) {
@@ -676,7 +758,9 @@ async function saveApiKeys() {
         'X-CSRFToken': getCsrfToken()
       }, 
       credentials: 'include',
-      body: JSON.stringify({ gemini, openrouter, groq, huggingface })
+      // Send only what was typed: a blank field keeps the key saved before
+      body: JSON.stringify(Object.fromEntries(
+        Object.entries({ gemini, openrouter, groq, huggingface }).filter(([, key]) => key)))
     });
     const data = await getJsonResponse(res);
     if (data.status === 'success') {
@@ -690,8 +774,8 @@ async function saveApiKeys() {
           closeModal('personalizationModal');
           showNotification('API keys saved successfully!', 'success');
           // Re-evaluate API keys state from inputs
-          hasExistingApiKeys = !!(gemini || openrouter);
-          hasGroqKey = !!groq;
+          hasExistingApiKeys = hasExistingApiKeys || !!(gemini || openrouter);
+          hasGroqKey = hasGroqKey || !!groq;
           updateFastModeDefault();
           updateApiKeysPlaceholders();
           if ($('geminiApiKey'))      $('geminiApiKey').value      = '';
@@ -702,8 +786,8 @@ async function saveApiKeys() {
       } else {
         closeModal('personalizationModal');
         showNotification('API keys saved successfully!', 'success');
-        hasExistingApiKeys = !!(gemini || openrouter);
-        hasGroqKey = !!groq;
+        hasExistingApiKeys = hasExistingApiKeys || !!(gemini || openrouter);
+        hasGroqKey = hasGroqKey || !!groq;
         updateFastModeDefault();
         updateApiKeysPlaceholders();
       }
@@ -755,7 +839,7 @@ async function savePersonalization(btnEl) {
 function syncFastModeVisibility(model) {
   const fastBtn = $('fastModeBtn');
   if (fastBtn) {
-    const hideFast = ['Halo', 'ZORVIN', 'Developer'].includes(model);
+    const hideFast = ['Halo', 'Halo v2.2', 'ZORVIN', 'Developer'].includes(model);
     fastBtn.style.display = hideFast ? 'none' : 'flex';
     if (hideFast) {
       isFastMode = false;
@@ -777,7 +861,7 @@ function onModelChange() {
   const select = $('modelSelect'); if (!select) return;
   const newModel = select.value;
   if (newModel === 'ZORVIN') {
-    showConfirm('Download Hero\'s AI for ZORVIN Offline',
+    showConfirm('Download Heros for ZORVIN Offline',
       () => {
         showNotification('Currently in development status', 'info');
         select.value = currentModel;
@@ -840,7 +924,7 @@ function activateChatBg() {
 let isFastMode = false;
 
 function toggleFastModeBtn(btn) {
-  if (requireLogin('Fast mode')) return;
+  if (requireLogin('Fast mode', ' and your own Groq API key')) return;
   if (!isFastMode && !hasGroqKey) {
     showNotification('Please add Groq API key in profile / settings / api key for Fast response.', 'error');
     return;
@@ -873,8 +957,8 @@ function _handleGuestQuota(data) {
   } else if (typeof data.guest_remaining === 'number' && data.guest_remaining <= 2) {
     const n = data.guest_remaining;
     showNotification(n === 0
-      ? 'That was your last free message. Log in to keep chatting.'
-      : `${n} free message${n === 1 ? '' : 's'} left. Log in for unlimited chat.`, 'info');
+      ? 'That was your last free message. Log in and add your own AI key to keep chatting.'
+      : `${n} free message${n === 1 ? '' : 's'} left. Log in and add your own AI key to chat without this limit.`, 'info');
   }
 }
 
@@ -883,14 +967,55 @@ async function sendMessage() {
   const inp = $('chatInput'); if (!inp) return;
   const text = inp.value.trim();
   if (!text && attachedFiles.length === 0) return;
+  if (attachedFiles.some(f => !f.dataUrl)) { showNotification('Your file is still loading. Try again in a moment.', 'info'); return; }
 
+  const files = [...attachedFiles];
+  inp.value = ''; inp.style.height = 'auto'; attachedFiles = [];
+  const ap = $('attachPreviewRow'); if (ap) ap.innerHTML = '';
+  await _dispatchMessage(text, files);
+}
+
+/* A file that the server has is sent as its id only */
+function _fileToSend(f) {
+  return f.id ? { id: f.id, name: f.name, type: f.type } : { name: f.name, type: f.type, dataUrl: f.dataUrl };
+}
+
+/* The chat so far, without the message being sent now */
+function _historyToSend() {
+  return messages.slice(0, -1).map(m => ({ role: m.role, content: m.content, mode: m.mode, files: (m.files || []).map(_fileToSend) }));
+}
+
+/* The reply came back: the files of its message are now stored with the chat */
+function _filesSaved(msg, saved) {
+  if (!saved?.length) return;
+  const row = [...$$('#messages .user-row')].pop();
+  msg.files = msg.files.map((f, i) => saved[i]?.id ? { ...f, ...saved[i] } : f);
+  if (messages.includes(msg) && row) row.querySelector('.msg-files')?.replaceWith(_filesRow(msg.files));
+  const lost = saved.filter(f => !f.id).map(f => f.name);
+  if (lost.length) showNotification(`${lost.join(', ')}: too big to keep with the chat (10 MB at most). It is gone when you reload the page.`, 'info', null, 7000);
+}
+
+function _filesRow(files) {
+  const box = document.createElement('div');
+  box.className = 'msg-files';
+  box.innerHTML = files.map(f => {
+    if (f.type?.startsWith('image/') && f.dataUrl) return `<img class="img-preview" src="${f.dataUrl}" alt="${escHtml(f.name)}"/>`;
+    const inside = `<span class="file-badge-icon"><i class="fa-regular fa-file-lines"></i></span><span class="file-badge-name">${escHtml(f.name)}</span>`;
+    if (f.id && f.available) return `<a class="file-badge" href="/api/files/${f.id}" download title="Download ${escHtml(f.name)}">${inside}</a>`;
+    return f.id ? `<div class="file-badge gone" title="No longer stored, to make room for newer files">${inside}</div>` : `<div class="file-badge">${inside}</div>`;
+  }).join('');
+  return box;
+}
+
+/* Show a message and get the reply. `editId` is the id of the saved message this one replaces. */
+async function _dispatchMessage(text, files, editId = null) {
   activateChatBg();
 
   let taskType = activeMode;
   if (isDeveloperMode) {
     taskType = 'developer';
   } else {
-    const hasFile = attachedFiles.length > 0;
+    const hasFile = files.length > 0;
     if (isSearchMode && isCodeMode && hasFile) taskType = 'search_code_file';
     else if (isSearchMode && isCodeMode) taskType = 'search_code';
     else if (isSearchMode && hasFile) taskType = 'search_file';
@@ -906,27 +1031,24 @@ async function sendMessage() {
     activeMode = null;
   }
 
-  const userMsg = { role: 'user', content: text, files: [...attachedFiles], mode: taskType };
+  const userMsg = { role: 'user', content: text, files, mode: taskType, id: editId };
   messages.push(userMsg);
   renderMessage(userMsg);
 
-  inp.value = ''; inp.style.height = 'auto'; attachedFiles = [];
-  const ap = $('attachPreviewRow'); if (ap) ap.innerHTML = '';
-  toggleSendBtn();
-
   const active = document.querySelector('.history-item.active');
-  if (active && (active.textContent.includes('New chat') || active.textContent.includes('Welcome chat')) && text) {
+  if (active && !active.dataset.sessionId && (active.textContent.includes('New chat') || active.textContent.includes('Welcome chat')) && text) {
     const icon = taskType === 'coding' ? 'fa-code' : taskType === 'websearch' ? 'fa-magnifying-glass' : 'fa-message';
     active.innerHTML = `<i class="fa-solid ${icon}"></i><span class="history-preview">${escHtml(text.slice(0, 40))}</span>`;
   }
 
   isLoading = true; toggleSendBtn();
   const typingRow = showTyping(taskType);
+  const live = _liveReply(typingRow);
 
   try {
     let sessionHistory = [];
     if (messages.length > 1) {
-      sessionHistory = messages.slice(0, -1);
+      sessionHistory = _historyToSend();
     }
 
     // Initialize abort controller with a unique request ID
@@ -935,7 +1057,7 @@ async function sendMessage() {
     currentAbortController.req_id = req_id;
 
     // FIX: Send temporary_chat (not temporary) matching backend expectations
-    const res = await fetch('/api/chat', {
+    const res = await fetch('/api/chat/stream', {
       method: 'POST',
       signal: currentAbortController.signal,
       headers: { 
@@ -952,24 +1074,34 @@ async function sendMessage() {
         is_fast:          isFastMode,
         has_files:        userMsg.files.length > 0,
         file_count:       userMsg.files.length,
-        files:            userMsg.files,
+        files:            userMsg.files.map(_fileToSend),
         is_developer:     isDeveloperMode,
         dev_provider:     isDeveloperMode ? devConfig.provider : '',
         dev_model_name:   isDeveloperMode ? devConfig.model : '',
         send_history:     sessionHistory,
+        edit_message_id:  editId,
         remember_history: !!userSettings.rememberHistory,
         req_id:           req_id
       })
     });
 
-    // Use the helper to avoid "Unexpected token <" if server crashes with HTML
-    const data = await getJsonResponse(res);
-    typingRow.remove();
+    const { code, data } = await _readReplyStream(res, live);
+
+    if (!messages.includes(userMsg)) {
+      // Another chat was opened while waiting: the reply belongs to the old one, where it is saved
+      live.end();
+      isLoading = false; toggleSendBtn(); loadChatHistory();
+      return;
+    }
 
     if (data.status === 'success') {
+      userMsg.id = data.message_id || editId;
+      _filesSaved(userMsg, data.files);
+      if (data.skills_added?.length && typeof loadTools === 'function') loadTools(true).catch(() => {});
       // FIX: Don't update currentSessionId if this was a temporary chat
       if (data.session_id && !currentSessionId && !tempChatActive && !isDeveloperMode) {
         currentSessionId = data.session_id;
+        _setChatUrl(currentSessionId, true);
         loadChatHistory();
       }
       const aiMsg = { 
@@ -980,10 +1112,11 @@ async function sendMessage() {
         error: data.error,
         dev_model: data.dev_model,
         time_taken: data.time_taken,
-        web_evidence: data.web_evidence
+        web_evidence: data.web_evidence,
+        steps: data.steps
       };
       messages.push(aiMsg);
-      renderMessage(aiMsg);
+      live.end(aiMsg);
       _handleGuestQuota(data);
 
       /* Auto-read AI responses aloud when enabled in settings */
@@ -993,22 +1126,28 @@ async function sendMessage() {
       }
 
       // FIX: Only reload chat history if it's not a temporary chat
-      if (data.is_new_chat && !tempChatActive && !isDeveloperMode) {
+      if ((data.is_new_chat || editId) && !tempChatActive && !isDeveloperMode) {
         loadChatHistory();
       }
     } else {
-      if (res.status === 401) {
+      live.end();
+      if (code === 401) {
         showNotification('Session expired. Please login again', 'error');
-        handleLogout();
+        _resetToLoggedOut();
       } else {
         renderMessage({ role: 'assistant', content: `Error: ${data.message || 'Something went wrong'}` });
       }
     }
   } catch (err) {
-    typingRow.remove();
-    if (err.name === 'AbortError') {
-      renderMessage({ role: 'assistant', content: '— Request cancelled —' });
+    if (!messages.includes(userMsg)) {
+      live.end();                       // that chat is no longer open
+    } else if (err.name === 'AbortError') {
+      // Keep what was already written, so the next message can refer to it
+      const partial = { role: 'assistant', content: live.text(), steps: live.steps().filter(s => s && s.state !== 'running') };
+      if (partial.content) { messages.push(partial); live.end(partial); addSystemNote('Stopped'); }
+      else live.end({ role: 'assistant', content: '— Request cancelled —' });
     } else {
+      live.end();
       let userMsg = err.message;
       if (userMsg.includes('is not valid JSON') || userMsg.includes('unexpected response format')) {
         userMsg = "Heros encountered a server processing error. Please try again or check your settings.";
@@ -1018,6 +1157,184 @@ async function sendMessage() {
   }
 
   isLoading = false; toggleSendBtn();
+}
+
+/* ── Reply shown while it is being written ── */
+
+/* Reads the lines sent by /api/chat/stream (see backend/streaming.py); returns the same data /api/chat gives */
+async function _readReplyStream(res, live) {
+  if (!(res.headers.get('content-type') || '').includes('x-ndjson')) {
+    return { code: res.status, data: await getJsonResponse(res) };
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) throw new Error('The connection was lost. Please try again.');
+    pending += decoder.decode(value, { stream: true });
+    const lines = pending.split('\n');
+    pending = lines.pop();
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const event = JSON.parse(line);
+      if (event.type === 'delta') live.add(event.text);
+      else if (event.type === 'reset') live.reset();
+      else if (event.type === 'step') live.step(event.step);
+      else if (event.type === 'final') return event;
+    }
+  }
+}
+
+/* Swaps the typing row for a growing reply. end(msg) puts the finished message in its place. */
+function _liveReply(typingRow) {
+  const container = $('messages');
+  let text = '', shown = 0, row = null, frame = 0, last = 0, stepRow = null;
+  const steps = [];
+  const atBottom = () => container.scrollHeight - container.scrollTop - container.clientHeight < 120;
+  const toBottom = () => container.scrollTo({ top: container.scrollHeight, behavior: 'instant' });
+
+  const draw = (now) => {
+    frame = requestAnimationFrame(draw);
+    if (now - last < 40 || shown >= text.length) return;
+    last = now;
+    // Models send text in lumps: reveal it evenly, faster when a lot is waiting
+    shown = Math.min(text.length, shown + Math.max(3, Math.ceil((text.length - shown) / 6)));
+    const follow = atBottom();
+    if (!row) {
+      row = renderMessage({ role: 'assistant', content: '' }, false);
+      row.classList.add('streaming');
+      row.setAttribute('aria-busy', 'true');
+      typingRow.style.display = 'none';
+    }
+    let part = text.slice(0, shown).replace(/【[^】]*(】|$)/g, '');
+    if ((part.match(/```/g) || []).length % 2) part += '\n```';      // a code block that is still open
+    row.querySelector('.bubble').innerHTML = formatContent(part, true);
+    if (follow) toBottom();
+  };
+  frame = requestAnimationFrame(draw);
+
+  return {
+    text: () => text,
+    add(piece) { text += piece; },
+    steps: () => steps,
+    step(step) {
+      steps[step.id] = step;
+      const shown = steps.filter(Boolean);        // they can arrive in any order
+      const follow = atBottom();
+      if (stepRow) updateSteps(stepRow, shown);
+      else {
+        stepRow = stepsRow(shown);
+        typingRow.before(stepRow);
+      }
+      if (follow) toBottom();
+    },
+    reset() {
+      text = ''; shown = 0;
+      row?.remove(); row = null;
+      typingRow.style.display = '';
+    },
+    end(msg) {
+      cancelAnimationFrame(frame);
+      typingRow.remove();
+      // The finished message goes in before the live one leaves, so the page does not jump
+      const follow = !!row && atBottom();
+      if (msg) renderMessage(msg, !row);
+      row?.remove();
+      stepRow?.remove();
+      if (follow) toBottom();
+    }
+  };
+}
+
+/* ── Edit the last message: the new text replaces it and its reply, and Heros answers again ── */
+function startEditMessage(btn) {
+  if (isLoading || voiceActive) { showNotification('Wait for the reply to finish first', 'info'); return; }
+  const msg = messages.findLast(m => m.role === 'user');
+  const row = btn.closest('.msg-row');
+  if (!msg || !row) return;
+  const content = row.querySelector('.msg-content');
+
+  const box = document.createElement('div');
+  box.className = 'msg-edit';
+  box.innerHTML = `
+    <textarea aria-label="Edit message"></textarea>
+    <div class="msg-edit-btns">
+      <button type="button" class="btn btn-sm btn-ghost">Cancel</button>
+      <button type="button" class="btn btn-sm">Send</button>
+    </div>`;
+  const input = box.querySelector('textarea');
+  const [cancelBtn, sendBtn] = box.querySelectorAll('button');
+  const fit = () => { input.style.height = 'auto'; input.style.height = input.scrollHeight + 'px'; };
+  const close = () => { box.remove(); content.classList.remove('editing'); };
+  const send = () => {
+    const text = input.value.trim();
+    if (!text && !msg.files?.length) return;
+    if (!_resendLastMessage(msg, text)) close();
+  };
+  cancelBtn.onclick = close;
+  sendBtn.onclick = send;
+  input.oninput = fit;
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    else if (e.key === 'Escape') close();
+  };
+
+  content.classList.add('editing');
+  content.appendChild(box);
+  input.value = msg.content || '';
+  fit(); input.focus();
+}
+
+/* Replace the last message and its reply with a new try. False when `msg` is no longer the last message. */
+function _resendLastMessage(msg, text) {
+  const at = messages.indexOf(msg);
+  if (isLoading || voiceActive || at === -1 || messages.slice(at + 1).some(m => m.role === 'user')) return false;
+  const row = [...$$('#messages .user-row')].pop();
+  messages.length = at;                                   // the old message and reply leave the history
+  while (row.nextSibling) row.nextSibling.remove();
+  row.remove();
+  _dispatchMessage(text, msg.files || [], msg.id || null);
+  return true;
+}
+
+function regenerateReply() {
+  const msg = messages.findLast(m => m.role === 'user');
+  if (!msg || !_resendLastMessage(msg, msg.content)) showNotification('Wait for the reply to finish first', 'info');
+}
+
+/* ── Export the open chat ── */
+function _chatTitle() {
+  return chatList.find(c => c.session_id === currentSessionId)?.preview
+    || (messages.find(m => m.role === 'user')?.content || 'Heros chat').slice(0, 50);
+}
+
+function exportMarkdown() {
+  if (!messages.length) return;
+  const title = _chatTitle();
+  const body = messages.map(m => {
+    const files = (m.files || []).map(f => `_Attached: ${f.name}_\n\n`).join('');
+    return `**${m.role === 'user' ? 'You' : 'Heros'}:**\n\n${files}${m.content || ''}`;
+  }).join('\n\n---\n\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([`# ${title}\n\n${body}\n`], { type: 'text/markdown' }));
+  a.download = (title.replace(/[\\/:*?"<>|\n]+/g, ' ').trim() || 'Heros chat') + '.md';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/* Uses the browser's own "Save as PDF", which keeps code, tables and maths as they look here */
+function exportPdf() {
+  if (!messages.length) return;
+  const root = document.documentElement;
+  const theme = root.getAttribute('data-theme'), pageTitle = document.title;
+  root.setAttribute('data-theme', 'light');
+  document.title = _chatTitle();          // becomes the suggested file name
+  window.addEventListener('afterprint', () => {
+    root.setAttribute('data-theme', theme);
+    document.title = pageTitle;
+  }, { once: true });
+  setTimeout(() => window.print(), 50);   // lets the menu close first
 }
 
 /* ── Voice → Chat thread ── */
@@ -1031,13 +1348,13 @@ function pushVoiceToChat(userText, aiText, data, filesPayload = []) {
     messages.push(aiMsg); renderMessage(aiMsg);
   }
   const active = document.querySelector('.history-item.active');
-  if (active && (active.textContent.includes('Welcome chat') || active.textContent.includes('New chat'))) {
+  if (active && !active.dataset.sessionId && (active.textContent.includes('Welcome chat') || active.textContent.includes('New chat'))) {
     active.innerHTML = '<i class="fa-solid fa-microphone"></i><span class="history-preview">' + escHtml(userText.slice(0, 40)) + '</span>';
   }
 }
 
 /* ════════ RENDER MESSAGE ════════ */
-function renderMessage(msg) {
+function renderMessage(msg, scroll = true) {
   const container = $('messages'); if (!container) return;
   const isUser     = msg.role === 'user';
   const row = document.createElement('div');
@@ -1046,17 +1363,11 @@ function renderMessage(msg) {
   const initials   = (currentUser && isUser) ? currentUser.initials : (isUser ? 'U' : '');
   const avatarHTML = isUser
     ? initials
-    : '<img src="/static/images/Hero_ai.png" alt="Heros">';
+    : '<img src="/static/images/heros-face.png" alt="Heros">';
 
   let filesHTML = '';
   if (msg.files?.length > 0) {
-    filesHTML = '<div class="msg-files">';
-    msg.files.forEach(f => {
-      filesHTML += f.type?.startsWith('image/') && f.dataUrl
-        ? `<img class="img-preview" src="${f.dataUrl}" alt="${escHtml(f.name)}"/>`
-        : `<div class="file-badge"><span class="file-badge-icon"><i class="fa-regular fa-file-lines"></i></span><span class="file-badge-name">${escHtml(f.name)}</span></div>`;
-    });
-    filesHTML += '</div>';
+    filesHTML = _filesRow(msg.files).outerHTML;
   }
 
   let modeTag = '';
@@ -1089,6 +1400,8 @@ function renderMessage(msg) {
       <div class="bubble">${formatContent(msg.content || '')}${devFooter}</div>
       <div class="msg-actions">
         <button class="msg-action copy-msg-btn" title="Copy" onclick="copyMsg(this)"><i class="fa-regular fa-copy"></i></button>
+        ${isUser ? '' : '<button class="msg-action regen-btn" title="Regenerate" aria-label="Regenerate reply" onclick="regenerateReply()"><i class="fa-solid fa-rotate-right"></i></button>'}
+        ${isUser ? '<button class="msg-action edit-msg-btn" title="Edit" aria-label="Edit message" onclick="startEditMessage(this)"><i class="fa-solid fa-pen"></i></button>' : ''}
         ${sourceBtn}
       </div>
     </div>`;
@@ -1104,32 +1417,32 @@ function renderMessage(msg) {
           <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16"><path d="M8.354 1.146a.5.5 0 0 0-.708 0l-6 6A.5.5 0 0 0 1.5 7.5v7a.5.5 0 0 0 .5.5h4.5a.5.5 0 0 0 .5-.5v-4h2v4a.5.5 0 0 0 .5.5H14a.5.5 0 0 0 .5-.5v-7a.5.5 0 0 0-.146-.354L13 5.793V2.5a.5.5 0 0 0-.5-.5h-1a.5.5 0 0 0-.5.5v1.293L8.354 1.146z"/></svg>
           Go to Home
         </a>
-        <a href="http://127.0.0.1:8000/" target="_blank" class="btn btn-sm btn-outline">
-          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16"><path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8zm7.5-6.923c-.67.204-1.335.82-1.887 1.855A7.97 7.97 0 0 0 5.145 4H7.5V1.077zM4.09 4a9.267 9.267 0 0 1 .64-1.539 6.7 6.7 0 0 1 .597-.933A7.025 7.025 0 0 0 2.255 4H4.09zm-.582 3.5c.03-.877.138-1.718.312-2.5H1.674a6.958 6.958 0 0 0-.656 2.5h2.49zM4.847 5a12.5 12.5 0 0 0-.338 2.5H7.5V5H4.847zM8.5 5v2.5h2.99a12.495 12.495 0 0 0-.337-2.5H8.5zM4.51 8.5a12.5 12.5 0 0 0 .337 2.5H7.5V8.5H4.51zm3.99 0V11h2.653c.187-.765.306-1.608.338-2.5H8.5zM5.145 12c.138.386.295.744.468 1.068.552 1.035 1.218 1.65 1.887 1.855V12H5.145zm.182 2.472a6.696 6.696 0 0 1-.597-.933A9.268 9.268 0 0 1 4.09 12H2.255a7.024 7.024 0 0 0 3.072 2.472zM3.82 11a13.652 13.652 0 0 1-.312-2.5h-2.49c.062.89.291 1.733.656 2.5H3.82zm6.853 3.472A7.024 7.024 0 0 0 13.745 12H11.91a9.27 9.27 0 0 1-.64 1.539 6.688 6.688 0 0 1-.597.933zM8.5 12v2.923c.67-.204 1.335-.82 1.887-1.855.173-.324.33-.682.468-1.068H8.5zm3.68-1h2.146c.365-.767.594-1.61.656-2.5h-2.49a13.65 13.65 0 0 1-.312 2.5zm2.802-3.5a6.959 6.959 0 0 0-.656-2.5H11.68c.174.782.282 1.623.312 2.5h2.49zM11.27 2.461c.247.464.462.98.64 1.539h1.835a7.024 7.024 0 0 0-3.072-2.472c.218.284.418.598.597.933zM10.855 4a7.966 7.966 0 0 0-.468-1.068C9.835 1.897 9.17 1.282 8.5 1.077V4h2.355z"/></svg>
-          Go to Localhost
-        </a>`;
+        <button type="button" class="btn btn-sm btn-outline" onclick="showAuthScreen(); switchAuthTab('login')">
+          <i class="fa-solid fa-right-to-bracket"></i> Log in
+        </button>`;
       bubble.appendChild(btnRow);
     }
   }
 
+  if (!isUser && msg.steps?.length) container.appendChild(stepsRow(msg.steps, true));
   container.appendChild(row);
 
   if (isUser) {
     container.scrollTop = container.scrollHeight;
   } else {
-    const offset = row.offsetTop - 20; 
-    container.scrollTo({ top: Math.max(0, offset), behavior: 'smooth' });
+    if (scroll) container.scrollTo({ top: Math.max(0, row.offsetTop - 20), behavior: 'smooth' });
     // Render math in the new bubble using KaTeX auto-render
     const bubble = row.querySelector('.bubble');
     if (bubble && window.renderMathInElement) {
       try {
-        renderMathInElement(bubble, {
+        // Only what formatContent found: prices and code stay as they are
+        bubble.querySelectorAll('.math-inline, .math-block').forEach(math => renderMathInElement(math, {
           delimiters: [
             { left: '$$', right: '$$', display: true },
             { left: '$',  right: '$',  display: false }
           ],
           throwOnError: false
-        });
+        }));
       } catch(e) {}
     }
     // Highlight code blocks if syntax highlighting is enabled
@@ -1167,7 +1480,7 @@ function showTyping(mode) {
   row.className = 'msg-row ai-row typing-row';
   row.innerHTML = `
     <div class="msg-avatar ai thinking">
-      <img src="/static/images/Hero_ai.png" alt="Heros">
+      <img src="/static/images/heros-face.png" alt="Heros">
     </div>
     <div class="msg-content ai">
       <div class="sender-row"><span class="sender">Heros</span></div>
@@ -1282,51 +1595,57 @@ function _stripWebSearchPrefix(text) {
    Skips URLs already inside markdown []() links.
 ─────────────────────────────────────────────────────────────────── */
 function _linkifyUrls(text) {
-  const URL_RE = /(?<!\]\()(?<!\bhref=["'])((https?:\/\/|www\.)[^\s<>"')\]]+)/g;
+  // \x01 separates address and label: "|" would split table cells
+  const link = (href, label) => `\x00LINK:${href}\x01${label}\x00`;
+  text = text.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, href) => link(href, label));
 
-  return text.replace(URL_RE, (match, _full, _proto) => {
-    let href = match;
-    if (match.startsWith('www.')) {
-      href = 'https://' + match;
-    }
-    let display = match;
+  return text.replace(/(?<![\x00:\x01\w])((https?:\/\/|www\.)[^\s<>"')\]|\x00\x01]+)/g, (match, _full, _proto, offset, all) => {
+    if (all.slice(0, offset).lastIndexOf('\x00LINK:') >= Math.max(0, all.slice(0, offset).lastIndexOf('\x00'))) return match; // already in a link
+    const trail = match.match(/[.,;:!?*]+$/)?.[0] || '';      // end of the sentence, not of the address
+    const url = match.slice(0, match.length - trail.length);
+    const href = url.startsWith('www.') ? 'https://' + url : url;
+    let display = url;
     try {
       const u = new URL(href);
       display = u.hostname + (u.pathname !== '/' ? u.pathname.slice(0, 30) + (u.pathname.length > 30 ? '…' : '') : '');
     } catch (_) { }
-    return `\x00LINK:${href}||${display}\x00`;
+    return link(href, display) + trail;
   });
 }
 
 /* Restore link placeholders after HTML escaping */
 function _restoreLinks(text) {
-  return text.replace(/\x00LINK:([^\x00|]+)\|\|([^\x00]+)\x00/g, (_, href, display) => {
+  return text.replace(/\x00LINK:([^\x00\x01]+)\x01([^\x00]+)\x00/g, (_, href, display) => {
     let safeHref = href;
     try {
       new URL(safeHref);
     } catch (_) {
       return display;
     }
-    return `<a href="${safeHref}" target="_blank" rel="noopener noreferrer" class="msg-link">${display}</a>`;
+    return `<a href="${safeHref.replace(/"/g, '&quot;')}" target="_blank" rel="noopener noreferrer" class="msg-link">${display}</a>`;
   });
 }
 
-function formatContent(raw) {
+/* $x^2$ is maths, "$200, though you said $100" is not: the text may not start or end with a space, and no digit may follow */
+const BLOCK_MATH = /\$\$([\s\S]+?)\$\$/g;
+const INLINE_MATH = /(?<![\\$\w])\$(?![\s$])([^$\n]*[^\s$\\])\$(?![$\d])/g;
+
+/* "$20 a month in US$" has words after the number, which a formula writes as \text{} */
+function _isPrice(inner) { return /^\d.*[a-z]{3,}/i.test(inner) && !/[\\^_=]/.test(inner); }
+
+function formatContent(raw, streaming = false) {
   let text = raw || '';
+
+  // ── Files Heros made become cards (see tools.js) ──────────────
+  const fileCards = [];
+  if (streaming) text = text.replace(/<(?:h(?:e(?:r(?:o(?:s(?:-[^>]*)?)?)?)?)?)?$/, '');      // a tag that is still being written
+  text = text.replace(FILE_TAG, (_, name, content, end) => {
+    fileCards.push(fileCard(name, content, !!end, streaming));
+    return `\n%%FILECARD_${fileCards.length - 1}%%\n`;
+  });
 
   // ── Step 0: strip web-search boilerplate prefix ──────────────
   text = _stripWebSearchPrefix(text);
-
-  // ── Step 0b: linkify bare URLs before any HTML processing ────
-  text = _linkifyUrls(text);
-
-  // ── Protect raw HTML blocks (extracted before escaping) ───────
-  const rawHtmlBlocks = [];
-  text = text.replace(/<div data-raw[^>]*>[\s\S]*?<\/div>/g, (match) => {
-    const i = rawHtmlBlocks.length;
-    rawHtmlBlocks.push(match);
-    return `%%RAWHTML_${i}%%`;
-  });
 
   // ── Protect code blocks (extract before escaping) ─────────────
   const codeBlocks = [];
@@ -1357,6 +1676,16 @@ function formatContent(raw) {
     inlineCodes.push(`<code class="inline-code">${safeCode}</code>`);
     return `%%INLINE_${i}%%`;
   });
+
+  // ── Linkify (after code is protected, so URLs inside code stay as written) ──
+  text = _linkifyUrls(text);
+
+  // ── Protect LaTeX math, also inside tables ─────────────────────
+  const mathBlocks = [];
+  const keepMath = (html) => `%%MATHBLOCK_${mathBlocks.push(html) - 1}%%`;
+  text = text.replace(BLOCK_MATH, (_, inner) => keepMath(`<span class="math-block">$$${escHtml(inner)}$$</span>`));
+  text = text.replace(INLINE_MATH, (all, inner) => _isPrice(inner) ? all : keepMath(`<span class="math-inline">$${escHtml(inner)}$</span>`));
+  text = text.replace(/\\\$/g, () => '$');        // "\$5" is a plain price
 
   // ── Protect tables ────────────────────────────────────────────
   const tables = [];
@@ -1390,21 +1719,6 @@ function formatContent(raw) {
       return `%%TABLE_${i}%%`;
     }
   );
-
-  // ── Protect LaTeX math blocks before HTML escaping ─────────────
-  const mathBlocks = [];
-  // Block math: $$...$$
-  text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, inner) => {
-    const i = mathBlocks.length;
-    mathBlocks.push(`<span class="math-block">$$${inner}$$</span>`);
-    return `%%MATHBLOCK_${i}%%`;
-  });
-  // Inline math: $...$  (not $$)
-  text = text.replace(/(?<!\$)\$([^$\n]+?)\$(?!\$)/g, (_, inner) => {
-    const i = mathBlocks.length;
-    mathBlocks.push(`<span class="math-inline">$${inner}$</span>`);
-    return `%%MATHBLOCK_${i}%%`;
-  });
 
   // ── HTML-escape everything else ───────────────────────────────
   text = text
@@ -1443,7 +1757,6 @@ function formatContent(raw) {
   text = text.replace(/(<\/(?:ul|ol|h[123]|hr|div|pre|table|tbody|tr|th|td)>)\s*<br>/g, '$1');
 
   // ── Restore protected blocks ──────────────────────────────────
-  rawHtmlBlocks.forEach((block, i) => { text = text.replace(`%%RAWHTML_${i}%%`, () => block); });
   tables.forEach((block, i)      => { text = text.replace(`%%TABLE_${i}%%`,    () => block); });
   codeBlocks.forEach((block, i) => { text = text.replace(`%%CODEBLOCK_${i}%%`, () => block); });
   inlineCodes.forEach((block, i) => { text = text.replace(`%%INLINE_${i}%%`,   () => block); });
@@ -1455,6 +1768,7 @@ function formatContent(raw) {
 
   // ── FIX 2: Restore clickable link placeholders ────────────────
   text = _restoreLinks(text);
+  fileCards.forEach((card, i) => { text = text.replace(new RegExp(`(?:<br>\\s*)*%%FILECARD_${i}%%(?:\\s*<br>)*`), () => card); });
 
   return text;
 }
@@ -1466,13 +1780,18 @@ function escHtml(str) {
 }
 
 /* ════════ UI CONTROLS ════════ */
-function toggleTempChat() {
-  tempChatActive = !tempChatActive;
-  const btn = $('tempChatBtn');
-  const banner = $('tempBanner');
+function _setTempChat(on) {
+  tempChatActive = on;
+  $('tempChatBtn')?.classList.toggle('active', on);
+  $('tempBanner')?.classList.toggle('visible', on);
+}
 
-  if (btn) btn.classList.toggle('active', tempChatActive);
-  if (banner) banner.classList.toggle('visible', tempChatActive);
+function toggleTempChat() {
+  if (isLoading) { showNotification('Wait for the reply to finish first', 'info'); return; }
+  _setTempChat(!tempChatActive);
+  // Saved and temporary messages never share a chat, and a temporary one is not in Recents
+  if (messages.length || currentSessionId) newChat();
+  if (tempChatActive) $$('.history-item').forEach(i => i.dataset.sessionId ? i.classList.remove('active') : i.remove());
 
   // Provide user feedback
   if (tempChatActive) {
@@ -1551,6 +1870,8 @@ function switchSettingsNav(name) {
   document.querySelectorAll('.settings-panel').forEach(p => p.classList.remove('active'));
   $('snav-' + name)?.classList.add('active');
   $('spanel-' + name)?.classList.add('active');
+  if (name === 'tools') renderToolsPanel();
+  if (name === 'memory') renderMemoryPanel();
   if (name === 'apikeys') {
     updateApiKeysPlaceholders();
   }
@@ -1652,7 +1973,8 @@ function toggleSidebar() {
 }
 
 
-function newChat() {
+function newChat({ push = true } = {}) {
+  if (push) _setChatUrl(null);
   messages = []; attachedFiles = []; clearMode();
   isSearchMode = true; $('searchToggleBtn')?.classList.add('active');
   currentSessionId = null;
@@ -1663,8 +1985,9 @@ function newChat() {
   _setEmptyState(true);
   setTimeout(() => $('chatInput')?.focus(), 30);
   const hist = $('historyList');
-  if (hist) {
-    hist.querySelectorAll('.history-item').forEach(i => i.classList.remove('active'));
+  if (hist && currentUser) {
+    hist.querySelectorAll('.history-item').forEach(i => i.dataset.sessionId ? i.classList.remove('active') : i.remove());
+    if (tempChatActive) return;
     const el = document.createElement('div');
     el.className = 'history-item active';
     el.innerHTML = '<i class="fa-regular fa-message"></i><span class="history-preview">New chat</span>';
@@ -1687,6 +2010,12 @@ function fillSuggestion(text) {
 }
 
 function handleKey(e) {
+  if (toolMenuKey(e)) return;
+  if (e.key === 'ArrowUp' && !e.target.value && !isLoading) {
+    const btn = [...$$('#messages .edit-msg-btn')].pop();
+    if (btn) { e.preventDefault(); startEditMessage(btn); }
+    return;
+  }
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     const inp = $('chatInput');
@@ -1727,9 +2056,22 @@ function handleSendMicClick() {
   }
 }
 
+/* Unsent text survives a page reload. It stays in this tab only and goes when the tab is closed. */
+const DRAFT_KEY = 'heros_draft';
+function _saveDraft(text) {
+  try { text ? sessionStorage.setItem(DRAFT_KEY, text) : sessionStorage.removeItem(DRAFT_KEY); } catch (_) {}
+}
+(function restoreDraft() {
+  const inp = $('chatInput');
+  let text = null;
+  try { text = sessionStorage.getItem(DRAFT_KEY); } catch (_) {}
+  if (inp && text && !inp.value) { inp.value = text; setTimeout(() => { autoResize(inp); toggleSendBtn(); }, 0); }
+})();
+
 function toggleSendBtn() {
   const inp = $('chatInput'), btn = $('sendMicBtn'), icon = $('sendMicIcon');
   if (!inp || !btn || !icon) return;
+  _saveDraft(inp.value);
 
   const hasContent = (inp.value.trim().length > 0 || attachedFiles.length > 0);
 
@@ -1779,13 +2121,14 @@ function renderChip(item) {
   const icon = item.type.startsWith('image/') ? 'fa-image' : 'fa-file';
   chip.innerHTML = `<i class="fa-regular ${icon}" style="font-size:0.75rem;flex-shrink:0;"></i>
     <span>${escHtml(item.name)}</span>
-    <i class="fa-solid fa-xmark rm-chip" onclick="removeChip(this,'${escHtml(item.name)}')"></i>`;
+    <i class="fa-solid fa-xmark rm-chip" ></i>`;
+  chip.querySelector('.rm-chip').addEventListener('click', () => removeChip(chip, item));
   row.appendChild(chip);
 }
 
-function removeChip(btn, name) {
-  btn.closest('.attach-chip')?.remove();
-  attachedFiles = attachedFiles.filter(f => f.name !== name);
+function removeChip(chip, item) {
+  chip.remove();
+  attachedFiles = attachedFiles.filter(f => f !== item);
   toggleSendBtn();
 }
 
@@ -1808,6 +2151,12 @@ function toggleInlineMic() {
       if (!activeMode) activeMode = 'voice_message'; 
     }
   };
+  inlineRecog.onerror = (e) => {
+    if (e.error === 'aborted' || e.error === 'no-speech') return;
+    showNotification(e.error === 'not-allowed'
+      ? 'Microphone permission denied. Allow it from the icon next to the address bar.'
+      : 'Voice typing does not work in this browser. Try Chrome or Edge, or use Talk.', 'error');
+  };
   inlineRecog.onend = () => { inlineMicOn = false; toggleSendBtn(); };
   inlineRecog.start();
   inlineMicOn = true;
@@ -1818,12 +2167,12 @@ function toggleInlineMic() {
    TTS HELPERS
    ══════════════════════════════════════════════════════ */
 function _sanitiseForTTS(raw) {
-  let t = raw || '';
+  let t = (raw || '').replace(FILE_TAG, ' ');    // a file is not read aloud
   t = t.replace(/<[^>]+>/g, ' ');          // strip HTML tags
   t = t.replace(/```[\s\S]*?```/g, ' code block. ');  // code blocks → spoken label
   t = t.replace(/`([^`]+)`/g, '$1');       // inline code → just text
-  t = t.replace(/\$\$[\s\S]+?\$\$/g, ' ');  // strip block math
-  t = t.replace(/(?<!\$)\$[^$\n]+?\$/g, ' ');  // strip inline math
+  t = t.replace(BLOCK_MATH, ' ');  // strip block math
+  t = t.replace(INLINE_MATH, (all, inner) => _isPrice(inner) ? all : ' ').replace(/\\\$/g, () => '$');  // strip inline math
   t = t.replace(/https?:\/\/[^\s)>\]"']+/gi, '');  // strip URLs
   t = t.replace(/www\.[^\s)>\]"']+/gi, '');
   t = t.replace(/\*\*(.*?)\*\*/g, '$1');   // bold → plain
@@ -1835,17 +2184,41 @@ function _sanitiseForTTS(raw) {
   return t;
 }
 
-function speakText(raw) {
-  if (!window.speechSynthesis || isMuted) return;
-  window.speechSynthesis.cancel();
+let readingAudio = null;
+let readingId = 0;          // changes whenever reading is stopped or replaced
+
+function stopReading() {
+  readingId++;
+  if (readingAudio) { readingAudio.pause(); URL.revokeObjectURL(readingAudio.src); readingAudio = null; }
+  window.speechSynthesis?.cancel();
+}
+
+/* Reads a chat reply aloud with the server voice, so every browser sounds the same.
+   The browser's own voice is only the backup: Chrome's online voices can stay silent. */
+async function speakText(raw) {
+  stopReading();
+  if (isMuted) return;
   const clean = _sanitiseForTTS(raw).slice(0, 500);
   if (!clean) return;
-  const utterance = new SpeechSynthesisUtterance(clean);
-  utterance.rate = 1.1; utterance.pitch = 1; utterance.volume = 1.0;
-  const voices    = window.speechSynthesis.getVoices();
-  const preferred = voices.find(v => v.lang.startsWith('en') && v.name.toLowerCase().includes('google'));
-  if (preferred) utterance.voice = preferred;
-  window.speechSynthesis.speak(utterance);
+  const id = readingId;
+  try {
+    const res = await fetch('/api/tts', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: clean })
+    });
+    if (!res.ok) throw new Error('TTS ' + res.status);
+    const blob = await res.blob();
+    if (id !== readingId) return;
+    readingAudio = new Audio(URL.createObjectURL(blob));
+    await readingAudio.play();
+  } catch (err) {
+    if (id !== readingId) return;
+    console.warn('Server voice failed, using the browser voice:', err);
+    if (!(await _speakWithBrowser(clean)) && id === readingId) {
+      showNotification('Could not play the voice. Check that this tab is not muted.', 'error');
+    }
+  }
 }
 
 /* ════════ VOICE MODAL STATE ════════ */
@@ -1925,6 +2298,7 @@ document.addEventListener('keydown', (e) => {
 
 function setModeCodingAndPrompt() {
   setMode('coding');
+  if (!currentUser) return;          // setMode asked to sign in
   const inp = $('chatInput');
   if (inp) {
     inp.value = 'Generate code: ';
@@ -1973,30 +2347,140 @@ function closeVoiceModal() { stopVoiceSession(); $('voiceOverlay')?.classList.re
 function toggleVoiceSession() { voiceActive ? stopVoiceSession() : startVoiceSession(); }
 function pauseVoiceReply() {
   if (!voiceActive || voiceState !== VOICE_STATE.SPEAKING) return;
-  window.speechSynthesis?.cancel();
+  stopCurrentTTSAudio(true);
   _setVoiceState(VOICE_STATE.LISTENING);
   const el = $('voiceTranscript'); if (el) el.textContent = 'Speak now...';
   _startRecognition();
 }
 
 async function startVoiceSession() {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) { showNotification('Speech recognition not supported. Please use Chrome', 'error'); return; }
-  try { mediaStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
-  catch (err) { showNotification('Microphone permission denied', 'error'); return; }
+  stopReading();
+  if (!navigator.mediaDevices?.getUserMedia) {
+    showNotification('Voice needs a secure (https) page and a browser with microphone support.', 'error'); return;
+  }
+  if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
+    if (!_canRecord()) return;
+    useRecorder = true;
+  }
+  // Create and resume audio inside the click. Later, the browser may keep it silent.
   audioCtx  = new (window.AudioContext || window.webkitAudioContext)();
+  audioCtx.resume().catch(() => {});
+  try { mediaStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+  catch (err) {
+    audioCtx?.close().catch(() => {}); audioCtx = null;
+    showNotification(
+      err.name === 'NotFoundError'    ? 'No microphone was found.' :
+      err.name === 'NotReadableError' ? 'Another app is using the microphone.' :
+      'Microphone permission denied. Allow it from the icon next to the address bar.', 'error');
+    return;
+  }
+  if (!audioCtx) { closeMicStream(); return; }        // closed while the permission box was open
   analyser  = audioCtx.createAnalyser();
   analyser.fftSize = 512; analyser.smoothingTimeConstant = 0.8;
   audioCtx.createMediaStreamSource(mediaStream).connect(analyser);
   voiceActive = true; voiceFinalText = ''; voiceInterimText = '';
-  _startRecognition();
   _setVoiceState(VOICE_STATE.LISTENING);
-  _showTranscript('', '');
+  _startRecognition();
+  _watchRecognition();
   const el = $('voiceTranscript'); if (el) el.textContent = 'Speak now…';
+}
+
+/* Server transcription needs an account, because it uses the user's Groq or Gemini key */
+function _canRecord() {
+  if (!window.MediaRecorder || !currentUser) {
+    showNotification(currentUser
+      ? 'This browser cannot record voice. Please use Chrome or Edge.'
+      : 'Voice input does not work in this browser. Use Chrome or Edge, or log in to use it here.', 'error');
+    return false;
+  }
+  return true;
+}
+
+/* Loudness detector that adapts to background noise. Each call returns true while someone speaks. */
+function _speechDetector() {
+  const samples = new Uint8Array(analyser.fftSize);
+  let noise = null;
+  return () => {
+    analyser.getByteTimeDomainData(samples);
+    const level = Math.sqrt(samples.reduce((sum, v) => sum + ((v - 128) / 128) ** 2, 0) / samples.length);
+    noise = noise === null ? Math.min(level, 0.02) : Math.min(level, noise * 1.01 + 0.00005);
+    return level > Math.max(0.015, noise * 3);
+  };
+}
+
+/* Speech recognition sometimes hears nothing and reports no error (for example when the browser gives it
+   another microphone). If the user clearly spoke and no text came for 5 seconds, record instead. */
+function _watchRecognition() {
+  clearInterval(recognitionWatch);
+  if (useRecorder || !window.MediaRecorder || !currentUser || !(hasGroqKey || hasExistingApiKeys)) return;
+  const speaking = _speechDetector();
+  let loud = 0, firstLoud = 0;
+  recognitionHeard = false;
+  recognitionWatch = setInterval(() => {
+    if (!voiceActive || recognitionHeard || useRecorder) { clearInterval(recognitionWatch); return; }
+    if (voiceState !== VOICE_STATE.LISTENING) return;
+    if (speaking()) { loud++; firstLoud = firstLoud || Date.now(); }
+    if (loud < 8 || Date.now() - firstLoud < 5000) return;
+    clearInterval(recognitionWatch);
+    if (voiceRecog) { voiceRecog.onend = null; voiceRecog.onerror = null; voiceRecog.onresult = null; try { voiceRecog.abort(); } catch (_) {} voiceRecog = null; }
+    useRecorder = true;
+    const el = $('voiceTranscript'); if (el) el.textContent = 'Sorry, I missed that. Please say it again…';
+    _startRecorder();
+  }, 100);
+}
+
+/* Backup for browsers whose speech recognition is missing or blocked (Brave, Firefox):
+   record one sentence, then let /api/transcribe turn it into text. */
+async function _startRecorder() {
+  voiceRecorder?.cancel();
+  await unmuteMicStream();
+  if (!voiceActive || voiceState !== VOICE_STATE.LISTENING || !mediaStream || !analyser) return;
+
+  const recorder = new MediaRecorder(mediaStream);
+  const chunks = [], speaking = _speechDetector();
+  const started = Date.now();
+  let heardAt = 0, keep = false;
+
+  const timer = setInterval(() => {
+    if (Date.now() < ignoreVoiceUntil) return;
+    if (speaking()) heardAt = Date.now();
+    const silent = Date.now() - heardAt, length = Date.now() - started;
+    if (heardAt && (silent > 1500 || length > 60000)) { keep = true; finish(); }
+    else if (!heardAt && length > 20000) { finish(); _startRecorder(); }     // only silence: start a fresh clip
+  }, 100);
+  const finish = () => {
+    clearInterval(timer);
+    if (voiceRecorder === handle) voiceRecorder = null;
+    if (recorder.state !== 'inactive') recorder.stop();
+  };
+  const handle = voiceRecorder = { cancel: () => { keep = false; finish(); } };
+
+  recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  recorder.onstop = async () => {
+    if (!keep || !voiceActive) return;
+    _setVoiceState(VOICE_STATE.THINKING);
+    const form = new FormData();
+    form.append('audio', new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }), 'voice.webm');
+    try {
+      const res  = await fetch('/api/transcribe', { method: 'POST', headers: { 'X-CSRFToken': getCsrfToken() }, credentials: 'include', body: form });
+      const data = await getJsonResponse(res);
+      if (!voiceActive) return;
+      if (data.status === 'success' && data.text) { _sendToAI(data.text); return; }
+      if (data.status !== 'success') {
+        showNotification(data.message || 'Could not understand the audio.', 'error');
+        if (res.status === 400 || res.status === 401) { stopVoiceSession(); return; }
+      }
+    } catch (err) {
+      showNotification('Could not send your voice. Check your connection.', 'error');
+    }
+    if (voiceActive) { _setVoiceState(VOICE_STATE.LISTENING); _startRecognition(); }
+  };
+  recorder.start();
 }
 
 function _startRecognition() {
   if (!voiceActive) return;
+  if (useRecorder) { _startRecorder(); return; }
   if (voiceRecog) {
     try { voiceRecog.onend = null; voiceRecog.onerror = null; voiceRecog.abort(); } catch (_) {}
     voiceRecog = null;
@@ -2007,6 +2491,7 @@ function _startRecognition() {
   voiceRecog.lang = 'en-US'; voiceRecog.continuous = true; voiceRecog.interimResults = true;
 
   voiceRecog.onresult = (event) => {
+    recognitionHeard = true;
     if (Date.now() < ignoreVoiceUntil) return;
 
     let interim = '', final = '';
@@ -2066,6 +2551,11 @@ function _startRecognition() {
   voiceRecog.onerror = (e) => {
     if (e.error === 'aborted' || e.error === 'no-speech') return;
     console.warn('Speech recognition error:', e.error);
+    // The microphone itself works (the session is open), so the browser's speech service is the problem.
+    voiceRecog.onend = null; voiceRecog = null;
+    if (!_canRecord()) { stopVoiceSession(); return; }
+    useRecorder = true;
+    _startRecorder();
   };
   try { voiceRecog.start(); } catch (_) {}
 }
@@ -2137,31 +2627,27 @@ async function _sendToAI(userText) {
   renderMessage(userMsg);
 
   const active = document.querySelector('.history-item.active');
-  if (active && (active.textContent.includes('Welcome chat') || active.textContent.includes('New chat'))) {
+  if (active && !active.dataset.sessionId && (active.textContent.includes('Welcome chat') || active.textContent.includes('New chat'))) {
     active.innerHTML = '<i class="fa-solid fa-microphone"></i><span class="history-preview">' + escHtml(userText.slice(0, 40)) + '</span>';
   }
 
   // Show thinking typing row in chat interface
   const typingRow = showTyping('Voice Chat');
 
-  let sessionHistory = [];
-  if (typeof userSettings !== 'undefined' && userSettings.rememberHistory && messages.length > 0) {
-    sessionHistory = messages.slice();
-  } else if (messages.length > 0) {
-    sessionHistory = messages.slice(); // Safe fallback if userSettings isn't available
-  }
+  const sessionHistory = _historyToSend();
 
   try {
     const res  = await fetch('/api/chat', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrfToken() }, credentials: 'include',
       body: JSON.stringify({ 
         message:          userText, 
         model:            currentModel, 
         mode:             mode, 
-        session_id:       currentSessionId,
+        session_id:       tempChatActive ? null : currentSessionId,
+        temporary_chat:   tempChatActive,
         has_files:        filesPayload.length > 0,
         file_count:       filesPayload.length,
-        files:            filesPayload,
+        files:            filesPayload.map(_fileToSend),
         send_history:     sessionHistory,
         remember_history: !!userSettings.rememberHistory
       })
@@ -2172,7 +2658,10 @@ async function _sendToAI(userText) {
     if (typingRow) typingRow.remove();
 
     if (data.status === 'success') {
-      if (data.session_id && !currentSessionId) { currentSessionId = data.session_id; loadChatHistory(); }
+      if (data.session_id && !currentSessionId && !tempChatActive) { currentSessionId = data.session_id; _setChatUrl(currentSessionId, true); loadChatHistory(); }
+      userMsg.id = data.message_id;
+      _filesSaved(userMsg, data.files);
+      if (data.skills_added?.length && typeof loadTools === 'function') loadTools(true).catch(() => {});
       const reply = (data.reply || '').trim();
       _showTranscript(userText, reply);
       _setVoiceState(VOICE_STATE.SPEAKING);
@@ -2253,6 +2742,10 @@ function _wrapBubbleWords(msgRow) {
 let currentAudioSource = null;
 let ttsAnimFrame = null;
 let ttsQueueCancelled = false;
+let useRecorder = false;       // true when the browser's own speech recognition does not work
+let recognitionHeard = false;  // the browser's speech recognition has produced text
+let recognitionWatch = null;
+let voiceRecorder = null;      // { cancel() } while we record a sentence ourselves
 let activeTTSWordSpans = [];
 let activeTTSWordIdx = -1;
 let activeTTSMsgRow = null;
@@ -2307,6 +2800,24 @@ async function fetchTTSBuffer(text) {
   }
 }
 
+/* Backup when the server sends no audio: the browser's built-in voice. Resolves true if it spoke. */
+function _speakWithBrowser(text) {
+  return new Promise((resolve) => {
+    if (!window.speechSynthesis) { resolve(false); return; }
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'en-US'; utterance.rate = 1.05;
+    const local = window.speechSynthesis.getVoices().find(v => v.lang.startsWith('en') && v.localService);
+    if (local) utterance.voice = local;
+    let spoke = false;
+    // Some browsers have no voices and never report it
+    const giveUp = setTimeout(() => { if (!spoke) { window.speechSynthesis.cancel(); resolve(false); } }, 4000);
+    utterance.onstart = () => { spoke = true; clearTimeout(giveUp); };
+    utterance.onend   = () => { clearTimeout(giveUp); resolve(true); };
+    utterance.onerror = () => { clearTimeout(giveUp); resolve(spoke); };
+    window.speechSynthesis.speak(utterance);
+  });
+}
+
 async function _speakReply(raw, msgRow, onDone) {
   stopCurrentTTSAudio(false);
   ttsQueueCancelled = false;
@@ -2344,7 +2855,15 @@ async function _speakReply(raw, msgRow, onDone) {
         nextBufferPromise = fetchTTSBuffer(sentences[i + 1]);
       }
 
-      if (!audioBuffer || ttsQueueCancelled) continue;
+      if (ttsQueueCancelled) break;
+      if (!audioBuffer) {
+        globalWordIdx += sentences[i].split(/\s+/).length;
+        if (!(await _speakWithBrowser(sentences[i])) && !ttsQueueCancelled) {
+          showNotification('Voice is not available right now. You can read the reply in the chat.', 'error');
+          break;
+        }
+        continue;
+      }
 
       const source = audioCtx.createBufferSource();
 
@@ -2399,7 +2918,7 @@ async function _speakReply(raw, msgRow, onDone) {
     }
 
     wordSpans.forEach(s => s.classList.remove('tts-highlight'));
-    onDone?.();
+    if (!ttsQueueCancelled) onDone?.();      // after an interruption we are already listening
 
   } catch (err) {
     console.error('Edge-TTS playback error:', err);
@@ -2411,6 +2930,8 @@ async function _speakReply(raw, msgRow, onDone) {
 function stopVoiceSession() {
   clearTimeout(silenceTimer); silenceTimer = null;
   voiceActive = false;
+  clearInterval(recognitionWatch);
+  voiceRecorder?.cancel();
   stopCurrentTTSAudio();
   try { voiceRecog?.stop(); } catch (_) {}
   closeMicStream();
@@ -2429,24 +2950,38 @@ function stopVoiceSession() {
 async function loadChatHistory() {
   if (!currentUser) return;
   const historyList = $('historyList');
-  if (historyList) {
-    historyList.innerHTML = '<div class="history-loading"><i class="fa-solid fa-circle-notch fa-spin"></i> Loading…</div>';
-  }
+  // Only the first time: later the list stays in place while it is refreshed
+  if (historyList && !chatList.length) { historyList.innerHTML = ''; HerosShell.fillSkeleton(historyList, 'list'); }
   try {
     const res  = await fetch('/api/chat/history', { method: 'GET', credentials: 'include' });
     const data = await getJsonResponse(res);
-    if (data.status === 'success') renderChatHistory(data.chats || []);
+    renderChatHistory(data.status === 'success' ? data.chats || [] : chatList);
   } catch (err) {
     console.error('Failed to load chat history:', err);
-    if (historyList) historyList.innerHTML = '<div class="history-item active"><i class="fa-regular fa-message"></i><span class="history-preview">Welcome chat</span></div>';
+    renderChatHistory(chatList);
   }
 }
 
+let chatList = [];                  // the user's chats, newest first
+const deletedChats = new Set();     // deleted here, though the server may not know yet
+
+function filterChatHistory() { renderChatHistory(chatList); }
+
 function renderChatHistory(chats) {
+  chatList = chats;
+  const query = ($('historySearch')?.value || '').trim().toLowerCase();
+  chats = chats.filter(c => !deletedChats.has(c.chat_id) && (!query || (c.preview || '').toLowerCase().includes(query)));
   const historyList = $('historyList');
   if (!historyList) return;
+  if (!currentUser) {
+    historyList.innerHTML = '<div class="history-note">Guest chats are not saved. Sign in to keep your chats here.</div>'; return;
+  }
   const frag = document.createDocumentFragment();
+  if (query && chats.length === 0) {
+    historyList.innerHTML = '<div class="history-none">No chats found</div>'; return;
+  }
   if (chats.length === 0) {
+    if (tempChatActive) { historyList.innerHTML = ''; return; }
     const el = document.createElement('div');
     el.className = 'history-item active';
     el.innerHTML = '<i class="fa-regular fa-message"></i><span class="history-preview">Welcome chat</span>';
@@ -2457,6 +2992,7 @@ function renderChatHistory(chats) {
   const today     = new Date(); today.setHours(0,0,0,0);
   const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
   chats.forEach(chat => {
+    if (chat.is_pinned) { (grouped.Pinned ||= []).push(chat); return; }
     const chatDate = new Date(chat.date); chatDate.setHours(0,0,0,0);
     let dateKey;
     if      (chatDate.getTime() === today.getTime())     dateKey = 'Today';
@@ -2465,7 +3001,7 @@ function renderChatHistory(chats) {
     if (!grouped[dateKey]) grouped[dateKey] = [];
     grouped[dateKey].push(chat);
   });
-  const dateOrder = ['Today', 'Yesterday'];
+  const dateOrder = ['Pinned', 'Today', 'Yesterday'];
   Object.keys(grouped).forEach(k => { if (!dateOrder.includes(k)) dateOrder.push(k); });
   dateOrder.forEach(dateKey => {
     if (!grouped[dateKey]) return;
@@ -2473,9 +3009,9 @@ function renderChatHistory(chats) {
     header.className = 'history-date-header';
     header.textContent = dateKey;
     frag.appendChild(header);
-    grouped[dateKey].forEach((chat, index) => {
+    grouped[dateKey].forEach(chat => {
       const item = document.createElement('div');
-      item.className = 'history-item' + (index === 0 && dateKey === 'Today' ? ' active' : '');
+      item.className = 'history-item' + (chat.session_id === currentSessionId ? ' active' : '');
       item.dataset.chatId    = chat.chat_id;
       item.dataset.sessionId = chat.session_id;
       let icon = 'fa-message';
@@ -2485,12 +3021,20 @@ function renderChatHistory(chats) {
       item.innerHTML = `
         <i class="fa-solid ${icon}"></i>
         <span class="history-preview">${escHtml(chat.preview)}</span>
-        <button class="history-delete-btn" title="Delete chat" onclick="deleteChatHistory(event,'${chat.chat_id}')">
-          <i class="fa-solid fa-trash"></i>
-        </button>`;
+        <span class="history-actions">
+          <button class="history-btn${chat.is_pinned ? ' pinned' : ''}" title="${chat.is_pinned ? 'Unpin' : 'Pin'}" aria-label="${chat.is_pinned ? 'Unpin' : 'Pin'} chat" onclick="togglePinChat('${chat.chat_id}')">
+            <i class="fa-solid fa-thumbtack"></i>
+          </button>
+          <button class="history-btn" title="Rename" aria-label="Rename chat" onclick="renameChat(this,'${chat.chat_id}')">
+            <i class="fa-solid fa-pen"></i>
+          </button>
+          <button class="history-btn history-delete-btn" title="Delete" aria-label="Delete chat" onclick="deleteChatHistory(event,'${chat.chat_id}')">
+            <i class="fa-solid fa-trash"></i>
+          </button>
+        </span>`;
       item.title = chat.preview || '';
       item.onclick = (e) => {
-        if (e.target.closest('.history-delete-btn')) return;
+        if (e.target.closest('.history-actions, .inline-rename')) return;
         loadChatMessages(chat.session_id);
         window.HerosShell?.closeMobileSidebar();
       };
@@ -2500,12 +3044,24 @@ function renderChatHistory(chats) {
   historyList.innerHTML = ''; historyList.appendChild(frag);
 }
 
-async function loadChatMessages(sessionId) {
+async function loadChatMessages(sessionId, { push = true } = {}) {
   if (!currentUser || !sessionId) return;
+  let loaded = false;
+  _setEmptyState(false);
+  const uncover = HerosShell.coverWithSkeleton(document.querySelector('.chat-stage'));
   try {
     const res  = await fetch(`/api/chat/history/${sessionId}`, { method: 'GET', credentials: 'include' });
     const data = await getJsonResponse(res);
-    if (data.status === 'success') {
+    if (data.status !== 'success') {
+      // A link to a chat that is gone, or is someone else's
+      showNotification('That chat could not be found', 'error');
+      if (_chatIdFromUrl() === String(sessionId).toLowerCase()) { newChat({ push: false }); _setChatUrl(null, true); }
+      return;
+    }
+    loaded = true;
+    if (tempChatActive) _setTempChat(false);       // this chat is a saved one
+    if (push) _setChatUrl(sessionId);
+    {
       messages = [];
       const md = $('messages');
       if (md) md.innerHTML = '';
@@ -2524,24 +3080,93 @@ async function loadChatMessages(sessionId) {
   } catch (err) {
     console.error('Failed to load chat messages:', err);
     showNotification('Failed to load chat', 'error');
+  } finally {
+    uncover();
+    if (!loaded && !messages.length) _setEmptyState(true);      // back to the welcome screen
   }
 }
 
-async function deleteChatHistory(event, chatId) {
-  event.stopPropagation();
-  showConfirm('Delete this chat?', async () => {
-    try {
-      const res  = await fetch(`/api/chat/history/${chatId}/delete`, { 
-        method: 'POST', 
-        headers: { 'X-CSRFToken': getCsrfToken() },
-        credentials: 'include' 
-      });
-      const data = await getJsonResponse(res);
-      if (data.status === 'success') { showNotification('Chat deleted', 'success'); loadChatHistory(); }
-      else { showNotification(data.message || 'Failed to delete chat', 'error'); }
-    } catch (err) { showNotification('Error: ' + err.message, 'error'); }
-  }, null, 'Delete', 'Cancel');
+async function _updateChat(chatId, action, body, changes) {
+  try {
+    const res  = await fetch(`/api/chat/history/${chatId}/${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrfToken() },
+      credentials: 'include',
+      body: JSON.stringify(body)
+    });
+    const data = await getJsonResponse(res);
+    if (data.status === 'success') Object.assign(chatList.find(c => c.chat_id === chatId) || {}, changes);
+    else showNotification(data.message || 'Could not update the chat', 'error');
+  } catch (err) { showNotification('Error: ' + err.message, 'error'); }
+  renderChatHistory(chatList);      // also puts the old name back if it failed
 }
+
+function togglePinChat(chatId) {
+  const pinned = !chatList.find(c => c.chat_id === chatId)?.is_pinned;
+  _updateChat(chatId, 'pin', { pinned }, { is_pinned: pinned });
+}
+
+function renameChat(btn, chatId) {
+  HerosShell.inlineRename(btn.closest('.history-item').querySelector('.history-preview'),
+    title => _updateChat(chatId, 'rename', { title }, { preview: title }));
+}
+
+/* The chat leaves the list at once, but the server is only told when "Undo" is gone */
+const UNDO_MS = 6000;
+let pendingDelete = null;
+
+function deleteChatHistory(event, chatId) {
+  event.stopPropagation();
+  _finishDelete();
+  const wasOpen = chatId === currentSessionId;
+  deletedChats.add(chatId);
+  renderChatHistory(chatList);
+  if (wasOpen) newChat();
+  pendingDelete = { chatId, timer: setTimeout(_finishDelete, UNDO_MS) };
+  showNotification('Chat deleted', 'success', {
+    label: 'Undo',
+    run: () => {
+      if (pendingDelete?.chatId !== chatId) return;
+      clearTimeout(pendingDelete.timer);
+      pendingDelete = null;
+      deletedChats.delete(chatId);
+      renderChatHistory(chatList);
+      if (wasOpen && !messages.length) loadChatMessages(chatId);
+    }
+  }, UNDO_MS - 300);
+}
+
+async function _finishDelete() {
+  if (!pendingDelete) return;
+  const { chatId, timer } = pendingDelete;
+  pendingDelete = null;
+  clearTimeout(timer);
+  try {
+    const res  = await fetch(`/api/chat/history/${chatId}/delete`, {
+      method: 'POST',
+      headers: { 'X-CSRFToken': getCsrfToken() },
+      credentials: 'include',
+      keepalive: true                 // still sent when the page is being closed
+    });
+    const data = await getJsonResponse(res);
+    if (data.status !== 'success') throw new Error(data.message || 'Failed to delete chat');
+  } catch (err) {
+    deletedChats.delete(chatId);      // it still exists, so show it again
+    renderChatHistory(chatList);
+    showNotification('Error: ' + err.message, 'error');
+  }
+}
+window.addEventListener('pagehide', _finishDelete);
+
+/* Ctrl+K / Cmd+K: search chats */
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'k' || !currentUser) return;
+  e.preventDefault();
+  if (HerosShell.isMobile()) HerosShell.openMobileSidebar();
+  else if (document.body.classList.contains('sidebar-collapsed')) HerosShell.toggleSidebar();
+  $('historySearch')?.focus();
+  $('historySearch')?.select();
+});
 
 /* ════════ BALL CANVAS ════════ */
 function initBallCanvas() {
@@ -2906,7 +3531,7 @@ function showWebEvidenceModal(btn) {
         <div class="modal-head">
           <div>
             <div class="modal-title"><i class="fa-solid fa-globe"></i> Sources</div>
-            <p>Web search evidence Heros used for this answer.</p>
+            <p>What Heros looked up for this answer.</p>
           </div>
           <button class="modal-close" onclick="document.getElementById('webEvidenceModal').classList.remove('active')" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
         </div>
@@ -3073,7 +3698,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (authAction === 'signup' || authAction === 'login') {
     showAuthScreen();
     switchAuthTab(authAction);
-    window.history.replaceState({}, document.title, '/');
+    window.history.replaceState({}, document.title, location.pathname);
   }
   const errEl = $('serverError');
   if (errEl && errEl.dataset.error) {
@@ -3087,6 +3712,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('authScreen')?.addEventListener('click', (e) => { if (e.target.id === 'authScreen') hideAuthScreen(); });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      closePlusMenu();
       document.querySelectorAll('#personalizationModal.active, #webEvidenceModal.active').forEach(m => m.classList.remove('active'));
       if ($('developerModal')?.classList.contains('active')) closeDeveloperModal();
     }

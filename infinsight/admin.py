@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import UploadedFile, ProjectSession, ChatMessage
+from .models import AnalysisSkill, UploadedFile, ProjectSession, ChatMessage
 
 @admin.register(UploadedFile)
 class UploadedFileAdmin(admin.ModelAdmin):
@@ -18,3 +18,9 @@ class ChatMessageAdmin(admin.ModelAdmin):
     list_display = ("session", "model_used", "timestamp")
     list_filter = ("model_used", "timestamp")
     search_fields = ("session__session_name", "user_message")
+
+@admin.register(AnalysisSkill)
+class AnalysisSkillAdmin(admin.ModelAdmin):
+    list_display = ("name", "user", "from_chat", "updated_at")
+    list_filter = ("from_chat",)
+    search_fields = ("name", "user__email")

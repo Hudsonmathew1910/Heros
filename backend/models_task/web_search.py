@@ -9,12 +9,19 @@ Dependencies:
 """
 
 import logging
+import re
 import concurrent.futures
 import trafilatura
 import os
+import time
+
 import requests
+from django.core.cache import cache
 
 logger = logging.getLogger("hero_ai.web_search")
+
+SEARCH_SECONDS = 10
+ENOUGH_SECONDS = 5          # after this, do not wait for the others when DuckDuckGo has results
 
 
 # ── DuckDuckGo ────────────────────────────────────────────────────────────────
@@ -39,6 +46,8 @@ def _search_duckduckgo(query: str, max_results: int = 5) -> list[dict]:
         results = []
         with DDGS() as ddgs:
             for r in ddgs.text(query, max_results=max_results):
+                if not str(r.get("href", "")).startswith("http"):      # an advert or a broken link
+                    continue
                 results.append({
                     "source": "DuckDuckGo",
                     "title":   r.get("title", ""),
@@ -65,25 +74,38 @@ def _search_duckduckgo(query: str, max_results: int = 5) -> list[dict]:
 
 # ── Wikipedia ─────────────────────────────────────────────────────────────────
 
-def _search_wikipedia(query: str, sentences: int = 5) -> str:
-    """Return a short Wikipedia summary string, or '' on failure."""
+_STOPWORDS = frozenset("the a an of in on for to and or is are was were who what when where why how did does do "
+                       "latest current today now news price new".split())
+
+
+def _words(text: str) -> set:
+    return {w for w in re.findall(r"\w+", text.lower()) if w not in _STOPWORDS}
+
+
+def _search_wikipedia(query: str, sentences: int = 5) -> dict | None:
+    """
+    Return {title, url, summary} of the best matching article, or None.
+
+    The page title must share a real word with the query. Wikipedia always offers *some* page,
+    and an unrelated one used to be handed to the model as evidence.
+    """
+    import wikipedia
     try:
-        import wikipedia
         wikipedia.set_lang("en")
         wikipedia.set_user_agent("HerosAI/1.0 (hudson@heros.ai)")
-        return wikipedia.summary(query, sentences=sentences, auto_suggest=True)
-    except wikipedia.exceptions.DisambiguationError as e:
-        # When Wikipedia returns a disambiguation page, try the first option
-        logger.warning(f"[web_search] Disambiguation page for '{query}', trying first option")
-        try:
-            if e.options:
-                return wikipedia.summary(e.options[0], sentences=sentences, auto_suggest=False)
-        except Exception:
-            pass
-        return ""
+        wanted = _words(query)
+        for title in wikipedia.search(query, results=3):
+            if not (_words(title) & wanted):
+                continue
+            try:
+                page = wikipedia.page(title, auto_suggest=False)
+            except (wikipedia.exceptions.DisambiguationError, wikipedia.exceptions.PageError):
+                continue
+            summary = " ".join(re.split(r"(?<=[.!?])\s+", page.summary)[:sentences])
+            return {"title": page.title, "url": page.url, "summary": summary}
     except Exception as e:
         logger.error(f"[web_search] Wikipedia error: {e}")
-        return ""
+    return None
 
 
 # ── Serpstack ─────────────────────────────────────────────────────────────────
@@ -137,7 +159,11 @@ def _search_serply(query: str, max_results: int = 5) -> list[dict]:
             'Content-Type': 'application/json'
         }
         url = f"https://api.serply.io/v1/search/q={requests.utils.quote(query)}"
+        if cache.get("serply_used_up"):
+            return []
         response = requests.get(url, headers=headers, timeout=10)
+        if response.status_code == 402:         # no free searches left: asking again only costs time
+            cache.set("serply_used_up", True, 6 * 3600)
         response.raise_for_status()
         data = response.json()
         
@@ -191,31 +217,34 @@ def perform_web_search(query: str) -> str:
     """
     Search DuckDuckGo + Wikipedia + (Serpstack -> Serply) and return the raw text context.
     """
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
-        future_ddg = executor.submit(_search_duckduckgo, query, 5)
-        future_wiki = executor.submit(_search_wikipedia, query, 5)
-        future_serp = executor.submit(_search_serpstack_with_fallback, query, 5)
-        
-        try:
-            ddg_raw = future_ddg.result() or []
-        except Exception:
-            ddg_raw = []
-            
-        try:
-            wiki_summary = future_wiki.result()
-        except Exception:
-            wiki_summary = ""
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=3)
+    futures = [
+        executor.submit(_search_duckduckgo, query, 5),
+        executor.submit(_search_wikipedia, query, 5),
+        executor.submit(_search_serpstack_with_fallback, query, 5),
+    ]
+    # Answer with whatever has arrived by then instead of waiting for the slowest site
+    started = time.monotonic()
+    while time.monotonic() - started < SEARCH_SECONDS:
+        _, waiting = concurrent.futures.wait(futures, timeout=0.2)
+        ready = futures[0].done() and not futures[0].exception() and futures[0].result()
+        if not waiting or (ready and time.monotonic() - started > ENOUGH_SECONDS):
+            break
+    executor.shutdown(wait=False, cancel_futures=True)
 
+    def result_or(future, default):
         try:
-            serpstack_failed, serp_raw = future_serp.result()
-            if serp_raw is None:
-                serp_raw = []
+            return future.result(timeout=0) if future.done() else default
         except Exception:
-            serpstack_failed = True
-            serp_raw = []
+            return default
+
+    ddg_raw = result_or(futures[0], []) or []
+    wiki = result_or(futures[1], None)
+    serpstack_failed, serp_raw = result_or(futures[2], (True, []))
+    serp_raw = serp_raw or []
 
     # Status Logging
-    wiki_status = "1 RESULTS" if wiki_summary else "NO RESULTS"
+    wiki_status = "1 RESULTS" if wiki else "NO RESULTS"
     print(f"[WebSearch] Wikipedia: {wiki_status}")
     
     ddg_status = f"{len(ddg_raw)} RESULTS" if ddg_raw else "NO RESULTS"
@@ -233,12 +262,10 @@ def perform_web_search(query: str) -> str:
     context_parts = []
     seen_urls = set()
     
-    if wiki_summary:
-        wiki_title = query.title() + " - Wikipedia"
-        wiki_url = f"https://en.wikipedia.org/wiki/{requests.utils.quote(query)}"
-        wiki_text = f"=== Wikipedia ===\nTitle: {wiki_title}\nURL: {wiki_url}\nContent:\n{wiki_summary}"
-        context_parts.append(wiki_text)
-        
+    if wiki:
+        context_parts.append(
+            f"=== Wikipedia ===\nTitle: {wiki['title']}\nURL: {wiki['url']}\nContent:\n{wiki['summary']}")
+
     ddg_cleaned = _clean_and_dedupe(ddg_raw, seen_urls)
     if ddg_cleaned:
         lines = ["=== DuckDuckGo ==="]

@@ -21,7 +21,7 @@ body.page-platform { --pf-side: 260px; background: var(--bg); }
   padding: 10px 10px 8px;
 }
 .pf-sidebar .sidebar-header { display: flex; align-items: center; gap: 10px; padding: 8px 8px 14px; cursor: pointer; }
-.pf-sidebar .brand-word { font-size: 1.25rem; }
+.pf-sidebar .brand-word { font-size: 1rem; }
 .pf-tag { padding: 2px 8px; border-radius: var(--radius-full); background: var(--primary); color: var(--on-primary); font-size: 0.64rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
 
 .sidebar-project-selector {
@@ -564,3 +564,13 @@ select.pg-select, .form-group select, .studio-select {
 #keys-table td, #keys-table th { white-space: nowrap; }
 .pg-col-b .muted { white-space: nowrap; }
 .pg-col-header > div:first-child { white-space: nowrap; }
+
+/* Usage numbers before the first load: grey boxes instead of made-up zeros */
+#usage.is-loading .stat-value, #usage.is-loading .limits-list strong {
+  width: fit-content; min-width: 72px; border-radius: 6px;
+  color: transparent; background: color-mix(in srgb, var(--text) 9%, transparent);
+  animation: usage-pulse 1.5s ease-in-out infinite;
+}
+#usage.is-loading .limits-list strong { display: block; }
+#usage.is-loading .stat-sub { visibility: hidden; }
+@keyframes usage-pulse { 50% { opacity: 0.45; } }

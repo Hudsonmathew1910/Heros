@@ -14,22 +14,29 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
 
+from django.core.exceptions import ValidationError
 from django.http import JsonResponse, StreamingHttpResponse
 from django.shortcuts import render
 from django.utils import timezone
 from django_ratelimit.decorators import ratelimit
 from django.views.decorators.csrf import csrf_exempt
 
+from backend import memory, skill_files, trace
 from backend.models import User, Api
 from backend.encryption import decrypt_api_key
-from backend.utils import safe_error_response
+from backend.utils import clean_title, safe_error_response
 from backend.usage_tracker import (
     INF_GUEST_UPLOAD_LIMIT, INF_GUEST_CHAT_LIMIT,
     get_guest_id, get_guest_ip, guest_remaining, guest_consume,
+    get_halo_usage, increment_halo_usage,
 )
-from .models import UploadedFile, ProjectSession, ChatMessage
+from django.core.cache import cache
+from datetime import timedelta
+from .models import AnalysisSkill, UploadedFile, ProjectSession, ChatMessage
 from .Rag import ingest_file, query_session, cleanup_session, get_session_title
 from . import guest as G
+from . import stored_files
+from . import skills as inf_skills
 
 logger = logging.getLogger("infinsight.views")
 
@@ -42,6 +49,11 @@ _ingest_executor = ThreadPoolExecutor(max_workers=3)
 ALLOWED_EXTENSIONS = {"csv", "xlsx", "xls", "pdf"}
 MAX_FILE_SIZE_MB = 20
 MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024
+
+# Upload limits for every user and guest (guests on the free key also have their own smaller limit)
+MAX_FILES_PER_OWNER = 20        # sessions kept at once; delete one to upload another
+MAX_UPLOADS_PER_DAY = 10        # new uploads per day, also counting ones deleted since
+_PROCESSING_FOR = timedelta(minutes=10)     # a session still processing after this is taken as stuck
 
 EXT_TO_TYPE = {
     "csv": "csv",
@@ -155,6 +167,11 @@ def infinsight_page(request):
     return render(request, "infinsight.html", {"username": username})
 
 
+def infinsight_session_page(request, session_id):
+    """One session's own address. Same page; its script opens the session."""
+    return infinsight_page(request)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Guest status + guest key
 # ─────────────────────────────────────────────────────────────────────────────
@@ -192,8 +209,8 @@ def guest_key(request):
     if getattr(request, "limited", False):
         return JsonResponse({"status": "fail", "message": "Too many attempts. Try again later."}, status=429)
     try:
-        key = (json.loads(request.body).get("gemini") or "").strip()
-    except json.JSONDecodeError:
+        key = str(json.loads(request.body).get("gemini") or "").strip()
+    except (ValueError, AttributeError):
         return JsonResponse({"status": "fail", "message": "Invalid JSON"}, status=400)
     if not key:
         return JsonResponse({"status": "fail", "message": "Please enter your Gemini API key."}, status=400)
@@ -215,8 +232,6 @@ def upload_file(request):
     Accepts: multipart/form-data with 'file' field.
     Creates UploadedFile + ProjectSession, triggers async ingestion.
     """
-    t0 = time.time()
-    logger.info("Upload Request Received")
     if request.method != "POST":
         return JsonResponse({"status": "fail", "message": "Method not allowed"}, status=405)
 
@@ -240,40 +255,21 @@ def upload_file(request):
             ext, file_type = _validate_file(uploaded)
 
         owner = {"user": request.user_obj} if not is_guest else {"user": None, "anon_key": request.guest_id}
+        owner_id = str(request.user_obj.user_id) if not is_guest else f"g{request.guest_id}"
+        # One upload at a time: this lock covers the request, the check below the indexing after it
+        lock = f"inf_uploading_{owner_id}"
+        if not cache.add(lock, 1, timeout=120):
+            raise ValueError(ONE_AT_A_TIME_MSG)
+        try:
+            _check_upload_limits(request, owner_id)
+            session = _save_upload(request, uploaded, file_type, owner, owner_id, is_guest, key_source)
+        finally:
+            cache.delete(lock)
 
-        # Persist file record
-        file_record = UploadedFile.objects.create(
-            file=uploaded,
-            original_filename=uploaded.name,
-            file_type=file_type,
-            file_size=uploaded.size,
-            **owner,
-        )
+        # Index the file and make a title in the background, so the upload answers at once
+        _ingest_executor.submit(_async_ingest, session.session_id, file_type, gemini_key)
+        _ingest_executor.submit(_async_title, session.session_id, uploaded.name, file_type, gemini_key)
 
-        # Generate a nice title
-        title = get_session_title(uploaded.name, file_type, gemini_key)
-
-        # Create session (status=processing). Guest sessions are temporary.
-        session = ProjectSession.objects.create(
-            uploaded_file=file_record,
-            session_name=title,
-            expires_at=(timezone.now() + G.GUEST_TTL) if is_guest else None,
-            **owner,
-        )
-
-        if key_source == KEY_FREE:
-            guest_consume(request, "inf_upload")
-
-        # Kick off async ingestion
-        _ingest_executor.submit(
-            _async_ingest,
-            session.session_id,
-            file_record.file.path,
-            file_type,
-            gemini_key,
-        )
-
-        logger.debug("Upload logic completed in %.2fs", time.time() - t0)
         return JsonResponse({
             "status": "success",
             "message": "File uploaded. Processing started.",
@@ -284,6 +280,68 @@ def upload_file(request):
         return JsonResponse({"status": "fail", "message": str(e)}, status=400)
     except Exception as e:
         return safe_error_response(request, logger, "Upload", e)
+
+
+ONE_AT_A_TIME_MSG = "A file is still uploading or being processed. Please wait until it is ready, then upload the next one."
+
+
+def _upload_day_key(owner_id):
+    return f"inf_upload_day_{owner_id}_{timezone.now().strftime('%Y%m%d')}"
+
+
+def _check_upload_limits(request, owner_id):
+    """Raises ValueError when this owner may not upload now."""
+    mine = _owned_sessions(request)
+    if mine.filter(status="processing", created_at__gt=timezone.now() - _PROCESSING_FOR).exists():
+        raise ValueError(ONE_AT_A_TIME_MSG)
+    if mine.count() >= MAX_FILES_PER_OWNER:
+        raise ValueError(f"You can keep up to {MAX_FILES_PER_OWNER} files. Delete an old session to upload a new one.")
+    if get_halo_usage(_upload_day_key(owner_id)) >= MAX_UPLOADS_PER_DAY:
+        raise ValueError(f"You can upload up to {MAX_UPLOADS_PER_DAY} files a day. Please try again tomorrow.")
+
+
+def _save_upload(request, uploaded, file_type, owner, owner_id, is_guest, key_source):
+    """Store the file and create its session."""
+    # Keep the file in the database: the server's disk is wiped on every deploy
+    packed = stored_files.pack(uploaded.read())
+    stored_files.check_room(len(packed), **owner)
+    file_record = UploadedFile.objects.create(
+        data=packed,
+        stored=len(packed),
+        original_filename=uploaded.name,
+        file_type=file_type,
+        file_size=uploaded.size,
+        **owner,
+    )
+
+    # Create session (status=processing), named after the file until the title is made. Guest sessions are temporary.
+    session = ProjectSession.objects.create(
+        uploaded_file=file_record,
+        session_name=_file_title(uploaded.name),
+        expires_at=(timezone.now() + G.GUEST_TTL) if is_guest else None,
+        **owner,
+    )
+
+    if key_source == KEY_FREE:
+        guest_consume(request, "inf_upload")
+    increment_halo_usage(_upload_day_key(owner_id))
+    return session
+
+
+def _file_title(name):
+    return clean_title(name.rsplit(".", 1)[0]) or "Untitled"
+
+
+def _async_title(session_id, file_name, file_type, gemini_key):
+    """Give the session a better title, unless the user renamed it meanwhile."""
+    try:
+        from django.db import close_old_connections
+        close_old_connections()
+        title = clean_title(get_session_title(file_name, file_type, gemini_key))
+        if title:
+            ProjectSession.objects.filter(session_id=session_id, session_name=_file_title(file_name)).update(session_name=title)
+    except Exception as e:
+        logger.warning("Title for %s failed: %s", session_id, e)
 
 
 def _session_summary(s):
@@ -300,16 +358,22 @@ def _session_summary(s):
     }
 
 
-def _async_ingest(session_id, file_path: str, file_type: str, gemini_key: str):
-    """Run inside thread pool — reads file from disk and ingests."""
+def _async_ingest(session_id, file_type: str, gemini_key: str):
+    """Run inside thread pool — reads the file from the database and ingests."""
     try:
         from django.db import close_old_connections
         close_old_connections()
 
-        session = ProjectSession.objects.get(session_id=session_id)
-        with open(file_path, "rb") as f:
+        session = ProjectSession.objects.select_related("uploaded_file").get(session_id=session_id)
+        f = stored_files.open_file(session.uploaded_file)
+        if f is None:
+            raise ValueError("The uploaded file could not be read.")
+        with f, trace.request("INFINSIGHT - new file") as tracing:
+            record = session.uploaded_file
+            trace.step("FILE RECEIVED", File=trace.private(record.original_filename), Type=file_type, Size=trace.size(record.file_size))
             result = ingest_file(session, f, file_type, gemini_key)
-        logger.info("Async ingestion done for %s: %s", session_id, result)
+            tracing.end("SUCCESS - ready for questions" if result["success"] else "FAILED",
+                        {"Reason": trace.short(result["error"] or "")})
     except Exception as e:
         logger.error("Async ingest crashed for %s: %s\n%s", session_id, e, traceback.format_exc())
         try:
@@ -334,18 +398,18 @@ def chat(request):
     POST /infinsight/chat/
     Body: {"session_id": "...", "message": "..."}
     """
-    t0 = time.time()
-    logger.info("Chat Message Received")
     if request.method != "POST":
         return JsonResponse({"status": "fail", "message": "Method not allowed"}, status=405)
 
     try:
         data = json.loads(request.body)
-    except json.JSONDecodeError:
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
         return JsonResponse({"status": "fail", "message": "Invalid JSON"}, status=400)
 
-    session_id = data.get("session_id", "").strip()
-    user_message = data.get("message", "").strip()
+    session_id = str(data.get("session_id") or "").strip()
+    user_message = str(data.get("message") or "").strip()
 
     if not session_id:
         return JsonResponse({"status": "fail", "message": "session_id required"}, status=400)
@@ -354,7 +418,7 @@ def chat(request):
 
     try:
         session = _owned_sessions(request).get(session_id=session_id)
-    except ProjectSession.DoesNotExist:
+    except (ProjectSession.DoesNotExist, ValidationError):      # ValidationError = not a valid id
         return JsonResponse({"status": "fail", "message": "Session not found"}, status=404)
 
     gemini_key, key_source = _resolve_key(request)
@@ -372,11 +436,45 @@ def chat(request):
         history.append({"role": "user", "content": msg.user_message})
         history.append({"role": "assistant", "content": msg.ai_response})
 
-    def event_stream():
+    # /skills typed in the question: their instructions go to the AI, the question goes on without them
+    file_type = session.uploaded_file.file_type
+    skills = inf_skills.for_file(file_type, request.user_obj)
+    used_skills, question = inf_skills.split(user_message, skills)
+    if used_skills and not question:
+        question = "Use the skill on the whole file."
+    skill_text = "\n\n".join(filter(None, [inf_skills.instructions(used_skills, skills), _about_user(request.user_obj)]))
+
+    def answer():
+        with trace.request("INFINSIGHT") as tracing:
+            outcome = "STOPPED - the page was closed"
+            try:
+                trace.received(
+                    "Infinsight", f"{file_type} analysis",
+                    From=None if request.user_obj else "guest, not logged in",
+                    File=trace.private(session.uploaded_file.original_filename),
+                    Typed_by_user=" ".join(f"/{name}" for name in used_skills),
+                    Chat_history=f"{len(history)} earlier messages go with it")
+                for event in events():
+                    if '"type": "final"' in event:
+                        final = json.loads(event[6:])
+                        failed = final.get("error") or final.get("model") == "error"
+                        outcome = "FAILED" if failed else "SUCCESS"
+                        trace.total(Reply=f"{len(final['reply']):,} characters",
+                                    Reason=trace.short(final.get("error") or "") if failed else None)
+                        tracing.end(outcome, {"Status code": 200})
+                    yield event
+            finally:
+                tracing.end(outcome, {})
+
+    def events():
         try:
-            generator = query_session(session, user_message, gemini_key, history)
+            generator = query_session(session, question if used_skills else user_message, gemini_key, history, skill_text)
             for chunk in generator:
                 if chunk["type"] == "final":
+                    if used_skills:
+                        chunk["skills"] = used_skills
+                        if not chunk.get("error"):
+                            chunk["reply"] += "".join(f"\n\n{note}" for note in [skill_files.left_out(user_message, skills)] if note)
                     # Persist the exchange
                     if chunk.get("error") != "session_not_ready":
                         # If the LLM took over 10 minutes (API hangs), the DB SSL connection might have died silently.
@@ -399,15 +497,13 @@ def chat(request):
                             guest_consume(request, "inf_chat")
                             chunk["free_messages_left"] = guest_remaining(request, "inf_chat", INF_GUEST_CHAT_LIMIT)
 
-                    logger.debug("Total Response Time: %.2fs", time.time() - t0)
-
                 yield f"data: {json.dumps(chunk)}\n\n"
 
         except Exception as e:
             logger.error("Chat view generator error: %s", traceback.format_exc())
             yield f"data: {json.dumps({'type': 'final', 'reply': 'An error occurred.', 'model': 'error', 'sources': []})}\n\n"
 
-    return StreamingHttpResponse(event_stream(), content_type='text/event-stream')
+    return StreamingHttpResponse(answer(), content_type='text/event-stream')
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -417,7 +513,7 @@ def chat(request):
 def list_sessions(request):
     """GET /infinsight/sessions/ — list all sessions for this visitor."""
     G.maybe_purge_in_background(_ingest_executor)
-    sessions = _owned_sessions(request).select_related("uploaded_file")
+    sessions = _owned_sessions(request).select_related("uploaded_file").defer("uploaded_file__data")
     data = []
     for s in sessions:
         item = _session_summary(s)
@@ -454,6 +550,24 @@ def session_detail(request, session_id):
 
 
 @user_or_guest_json
+def rename_session(request, session_id):
+    """POST /infinsight/session/<id>/rename/  {"title": "..."}"""
+    if request.method != "POST":
+        return JsonResponse({"status": "fail", "message": "Method not allowed"}, status=405)
+    try:
+        body = json.loads(request.body)
+    except ValueError:
+        body = None
+    title = clean_title(body.get("title")) if isinstance(body, dict) else ""
+    if not title:
+        return JsonResponse({"status": "fail", "message": "Enter a name"}, status=400)
+    # .update() leaves updated_at alone, so renaming does not move the session to the top
+    if not _owned_sessions(request).filter(session_id=session_id).update(session_name=title):
+        return JsonResponse({"status": "fail", "message": "Session not found"}, status=404)
+    return JsonResponse({"status": "success", "session_name": title})
+
+
+@user_or_guest_json
 def delete_session(request, session_id):
     """POST /infinsight/session/<id>/delete/"""
     if request.method not in ["DELETE", "POST"]:
@@ -461,7 +575,7 @@ def delete_session(request, session_id):
     try:
         session = _owned_sessions(request).get(session_id=session_id)
         cleanup_session(session)  # Delete Pinecone vectors
-        G._delete_file_record(session.uploaded_file)  # Deletes file from disk; cascades to session + messages
+        G._delete_file_record(session.uploaded_file)  # Deletes the file; cascades to session + messages
         return JsonResponse({"status": "success", "message": "Session deleted"})
     except ProjectSession.DoesNotExist:
         return JsonResponse({"status": "fail", "message": "Session not found"}, status=404)
@@ -482,3 +596,101 @@ def session_status(request, session_id):
         })
     except ProjectSession.DoesNotExist:
         return JsonResponse({"status": "fail", "message": "Session not found"}, status=404)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Settings: skills and personalization
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _about_user(user) -> str:
+    """Personalization and Custom Instructions, the same ones the Heros chat uses. They shape the wording only."""
+    if not user:
+        return ""
+    from backend.views import get_user_settings
+    s = get_user_settings(user)
+    custom = s.get("enable_custom_instructions", True)
+    about = "\n".join(filter(None, [
+        s.get("user_name") and f"Name: {s['user_name']} (use it rarely)",
+        s.get("user_role") and f"What they do: {s['user_role']}",
+        s.get("user_interests") and f"Interests and goals: {s['user_interests']}",
+        custom and s.get("user_about_me"),
+        custom and s.get("user_instruction") and f"How they want answers: {s['user_instruction']}"]))
+    return memory.heros_name(
+        "### ABOUT THE USER\nUse this only for the language, wording and level of detail of the answer. It never changes the "
+        f"numbers, the code or the rules above.\n{about}") if about else ""
+
+
+def _skill_fail(message, status=400):
+    return JsonResponse({"status": "fail", "message": message}, status=status)
+
+
+def _changes_skills(f):
+    """A POST by a logged-in user."""
+    @wraps(f)
+    @user_or_guest_json
+    def wrapper(request, *args, **kwargs):
+        if request.method != "POST":
+            return _skill_fail("Method not allowed", 405)
+        if not request.user_obj:
+            return _skill_fail("Log in to add skills", 401)
+        try:
+            return f(request, *args, **kwargs)
+        except skill_files.SkillError as e:
+            return _skill_fail(str(e))
+    return wrapper
+
+
+@user_or_guest_json
+def list_skills(request):
+    """GET /infinsight/skills/: the skills for the / menu (the page shows those that fit the open file)."""
+    return JsonResponse({"status": "success", "skills": inf_skills.listing(request.user_obj)})
+
+
+@user_or_guest_json
+def list_chat_skills(request):
+    """GET /infinsight/skills/chat/: the skills of the Heros chat that can be used here too."""
+    if not request.user_obj:
+        return _skill_fail("Log in to add skills", 401)
+    added = set(AnalysisSkill.objects.filter(user=request.user_obj, from_chat=True).values_list("name", flat=True))
+    return JsonResponse({"status": "success", "skills": [
+        {"name": name, "description": skill.description, "own": own, "added": name in added}
+        for name, (skill, own) in inf_skills.chat_skills(request.user_obj).items()]})
+
+
+@_changes_skills
+def upload_skill(request):
+    """POST /infinsight/skills/upload/ with a .skill, .zip or .md file."""
+    file = request.FILES.get("file")
+    if not file:
+        return _skill_fail("Choose a .skill file")
+    if file.size > skill_files.MAX_FILE_BYTES:
+        return _skill_fail("The file is too big (the limit is 2 MB).")
+    skill = skill_files.read_upload(file.name, file.read())
+    inf_skills.add(request.user_obj, skill)
+    return JsonResponse({"status": "success", "name": skill.name, "skipped": list(skill.skipped)})
+
+
+@_changes_skills
+def import_chat_skills(request):
+    """POST /infinsight/skills/import/ {"names": [...]}: copies skills of the Heros chat."""
+    try:
+        names = json.loads(request.body)["names"]
+    except (ValueError, KeyError, TypeError):
+        names = None
+    if not isinstance(names, list) or not names:
+        return _skill_fail("Choose a skill")
+    available = inf_skills.chat_skills(request.user_obj)
+    added = [n for n in dict.fromkeys(map(str, names)) if n in available]
+    if not added:
+        return _skill_fail("Skill not found", 404)
+    for name in added:
+        inf_skills.add(request.user_obj, available[name][0], from_chat=True)
+    return JsonResponse({"status": "success", "added": added})
+
+
+@_changes_skills
+def delete_skill(request, name):
+    """POST /infinsight/skills/<name>/delete/: only skills the user added; the built-in ones stay."""
+    if not AnalysisSkill.objects.filter(user=request.user_obj, name=name).delete()[0]:
+        return _skill_fail("Skill not found", 404)
+    return JsonResponse({"status": "success"})

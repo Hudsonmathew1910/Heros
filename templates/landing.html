@@ -17,12 +17,12 @@
   <nav class="nav">
     <div class="nav-inner">
       <a class="brand" href="#top">
-        <img src="{% static 'images/Hero_ai.png' %}" alt="" class="brand-logo" />
+        <img src="{% static 'images/heros-face.png' %}" alt="" class="brand-logo" />
         <span class="brand-word">Heros</span>
       </a>
       <ul class="nav-links">
         <li><a href="#features">Features</a></li>
-        <li><a href="#models">Models</a></li>
+        <li><a href="#models">Assistants</a></li>
         <li><a href="#products">Products</a></li>
         <li><a href="#documents">Documents</a></li>
         <li><a href="#company">Company</a></li>
@@ -67,7 +67,7 @@
     <div class="product-shot reveal scale" aria-hidden="true">
       <div class="ps-window">
         <div class="ps-side">
-          <div class="ps-brand"><img src="{% static 'images/Hero_ai.png' %}" alt="" /> Heros</div>
+          <div class="ps-brand"><img src="{% static 'images/heros-face.png' %}" alt="" /> Heros</div>
           <div class="ps-item strong"><i class="fa-solid fa-plus"></i> New chat</div>
           <div class="ps-item"><i class="fa-solid fa-chart-simple"></i> Infinsight</div>
           <div class="ps-item"><i class="fa-solid fa-music"></i> Zuno</div>
@@ -81,7 +81,7 @@
           <div class="ps-msgs">
             <div class="ps-user">Is Gemini down right now? Summarize today's AI news anyway.</div>
             <div class="ps-ai">
-              <div class="ps-avatar"><img src="{% static 'images/Hero_ai.png' %}" alt="" /></div>
+              <div class="ps-avatar"><img src="{% static 'images/heros-face.png' %}" alt="" /></div>
               <div>
                 <div class="ps-route"><span class="dot warn"></span> Gemini rate-limited · rerouted to OpenRouter in 12&nbsp;ms</div>
                 <p>Here are today's top AI headlines, pulled live from the web:</p>
@@ -122,7 +122,7 @@
       <div class="grid-features">
         <article class="fcard reveal slide-up">
           <div class="ic"><i class="fa-solid fa-shuffle"></i></div>
-          <h3>Multi-Model Fallback Engine</h3>
+          <h3>Multi-Provider Fallback Engine</h3>
           <p>Baymax detects intent and silently reroutes across Gemini, OpenRouter, and Groq the instant a provider degrades.</p>
           <ul><li>Intent-aware routing</li><li>Zero-downtime handoff</li><li>Per-user API keys</li></ul>
         </article>
@@ -176,12 +176,12 @@
     </div>
   </section>
 
-  <!-- ═══════════ MODELS & FEATURES SHOWCASE ═══════════ -->
+  <!-- ═══════════ ASSISTANTS SHOWCASE ═══════════ -->
   <section class="showcase" id="models">
     <div class="container">
       <div class="section-head reveal slide-up">
-        <span class="section-eyebrow">Models &amp; features</span>
-        <h2>Two models. Three ways to work.</h2>
+        <span class="section-eyebrow">Meet the assistants</span>
+        <h2>Two AI assistants. Three ways to take them further.</h2>
         <p><strong>Baymax</strong> and <strong>Halo</strong> power every answer; <strong>Infinsight</strong>, <strong>Zeno</strong> and <strong>Zuno</strong> bring Heros to your data, your browser and your music.</p>
       </div>
     </div>
@@ -201,7 +201,7 @@
     <section class="hero-row" id="section-baymax">
       <div class="hero-left reveal slide-left">
         <div class="hero-copy">
-          <span class="kind-tag">Model</span>
+          <span class="kind-tag">AI assistant</span>
           <span class="eyebrow"><span class="dot"></span> 3-tier fallback engine — live</span>
           <h2>Meet <span class="grad">Baymax</span></h2>
           <p class="lede">Heros routes every request through <b>Baymax</b>, an intent-aware premium dispatcher that fails over across Gemini, OpenRouter, and Groq in milliseconds. One provider outage never means a broken conversation.</p>
@@ -276,7 +276,7 @@
               <div class="halo-branch">
                 <span class="halo-q">Heavy Reasoning</span>
                 <i class="fa-solid fa-arrow-down-long"></i>
-                <div class="halo-out deep"><i class="fa-solid fa-robot"></i> Route to Baymax</div>
+                <div class="halo-out deep"><img class="face-icon" src="{% static 'images/heros-face.png' %}" alt="" /> Route to Baymax</div>
               </div>
             </div>
           </div>
@@ -284,10 +284,10 @@
       </div>
       <div class="hero-left reveal slide-right">
         <div class="hero-copy">
-          <span class="kind-tag">Model</span>
+          <span class="kind-tag">AI assistant</span>
           <span class="eyebrow"><i class="fa-solid fa-network-wired"></i> Gateway coordinator</span>
           <h2>Meet <span class="grad">Halo</span></h2>
-          <p class="lede"><b>Halo</b> is the foundational coordinator of the ecosystem. Halo triages request types, responds to casual conversations instantly, and prompts Baymax for high-level operations.</p>
+          <p class="lede"><b>Halo</b> is the fast, everyday AI assistant of the ecosystem. Halo triages request types, responds to casual conversations instantly, and prompts Baymax for high-level operations.</p>
           <div class="hero-meta">
             <span><i class="fa-solid fa-microchip"></i> Intelligent routing</span>
             <span><i class="fa-solid fa-bolt"></i> Instant coordination</span>
@@ -302,7 +302,7 @@
     <section class="hero-row" id="section-infinsight">
       <div class="hero-left reveal slide-left">
         <div class="hero-copy">
-          <span class="kind-tag feature">Feature</span>
+          <span class="kind-tag feature">Data analyst assistant</span>
           <span class="eyebrow"><i class="fa-solid fa-vector-square"></i> Your data, in a conversation</span>
           <h2>Explore <span class="grad">Infinsight</span></h2>
           <p class="lede">Drop in a spreadsheet and ask questions the way you'd ask a colleague. Infinsight embeds every row, retrieves the relevant ones, and runs real Pandas computations behind the scenes.</p>
@@ -334,7 +334,7 @@
       <div class="hero-right reveal scale">
         <div class="zeno-popup">
           <div class="zp-head">
-            <div class="zp-brand"><img src="{% static 'images/Hero_ai.png' %}" alt="" /> Zeno</div>
+            <div class="zp-brand"><img src="{% static 'images/heros-face.png' %}" alt="" /> Heros</div>
             <div class="zp-modes"><span class="on">Eco</span><span>Plus</span></div>
           </div>
           <div class="zp-body">
@@ -346,7 +346,7 @@
       </div>
       <div class="hero-left reveal slide-right">
         <div class="hero-copy">
-          <span class="kind-tag feature">Feature</span>
+          <span class="kind-tag feature">Browser extension</span>
           <span class="eyebrow"><i class="fa-solid fa-puzzle-piece"></i> Heros, anywhere on the web</span>
           <h2>Meet <span class="grad">Zeno</span></h2>
           <p class="lede">Your personal mini AI assistant browser extension. Get instant answers without switching tabs, powered by Baymax's resilient routing.</p>
@@ -366,7 +366,7 @@
     <section class="hero-row" id="section-zuno">
       <div class="hero-left reveal slide-left">
         <div class="hero-copy">
-          <span class="kind-tag feature">Feature</span>
+          <span class="kind-tag feature">Music assistant</span>
           <span class="eyebrow"><i class="fa-solid fa-music"></i> Zuno inside Zeno</span>
           <h2>Meet <span class="grad">Zuno</span></h2>
           <p class="lede">Your intelligent built-in music assistant. Control YouTube and YouTube Music seamlessly through the Zeno extension using your voice or a dedicated mini-player.</p>
@@ -407,7 +407,7 @@
       <div class="grid-features">
         <article class="fcard reveal slide-up">
           <div class="ic"><i class="fa-solid fa-brain"></i></div>
-          <h3>AI Models (LLMs)</h3>
+          <h3>AI Providers</h3>
           <p>Powered by a robust triple-tier fallback system:</p>
           <ul><li><b>Gemini:</b> Primary (3.6-flash &amp; 3.5-lite)</li><li><b>OpenRouter:</b> Nemotron, Llama 3.2, Gemma 2</li><li><b>Groq:</b> Ultra-fast inference</li></ul>
         </article>
@@ -445,7 +445,7 @@
         <article class="fcard large reveal slide-left">
           <div class="ic"><i class="fa-solid fa-brain"></i></div>
           <h3>Adaptive Personas</h3>
-          <p>The advanced NLP engine routes tasks to specific model personalities based on your intent.</p>
+          <p>The advanced NLP engine routes tasks to specific assistant personalities based on your intent.</p>
           <ul class="icon-list">
             <li><i class="fa-solid fa-comment-dots"></i><span><b>Chat (ChatGPT style):</b> Natural, friendly, and engaging conversation.</span></li>
             <li><i class="fa-solid fa-code"></i><span><b>Coding (Claude style):</b> Production-ready code blocks and design logic.</span></li>
@@ -461,7 +461,7 @@
             <li><i class="fa-solid fa-gauge-high"></i><span><b>Instant Replies:</b> Accelerated fallback paths for quick Q&amp;A.</span></li>
             <li><i class="fa-solid fa-chart-simple"></i><span><b>Response Budgeting:</b> Automatically adjusts length by intent.</span></li>
             <li><i class="fa-solid fa-circle-check"></i><span><b>Resource Efficiency:</b> Snappy, clean dialogs without context bloat.</span></li>
-            <li><i class="fa-solid fa-network-wired"></i><span><b>Halo Integration:</b> Zero-login foundational coordination.</span></li>
+            <li><i class="fa-solid fa-network-wired"></i><span><b>Halo Integration:</b> Fast everyday coordination for signed-in users.</span></li>
           </ul>
         </article>
       </div>
@@ -474,7 +474,7 @@
       <div class="section-head reveal slide-up">
         <span class="section-eyebrow">Architecture</span>
         <h2>Heros Platform Documentation</h2>
-        <p>Production-grade AI Assistant Platform &amp; Multi-Model Inference Infrastructure</p>
+        <p>Production-grade AI Assistant Platform &amp; Multi-Provider Infrastructure</p>
       </div>
 
       <div class="doc-overview reveal slide-up">
@@ -485,7 +485,7 @@
 
       <h3 class="doc-subhead reveal slide-up">What Heros Does</h3>
       <div class="doc-grid">
-        <div class="doc-card reveal slide-up"><div class="doc-card-title"><i class="fa-solid fa-brain"></i> Smart AI Chat</div><p>Multi-model routing with intelligent intent recognition to choose the optimal LLM for every query.</p></div>
+        <div class="doc-card reveal slide-up"><div class="doc-card-title"><i class="fa-solid fa-brain"></i> Smart AI Chat</div><p>Multi-provider routing with intelligent intent recognition to choose the best provider for every query.</p></div>
         <div class="doc-card reveal slide-up"><div class="doc-card-title"><i class="fa-solid fa-file-lines"></i> Document Analysis</div><p>Extract, analyze, and question PDF, DOCX, TXT, images, and structured datasets effortlessly.</p></div>
         <div class="doc-card reveal slide-up"><div class="doc-card-title"><i class="fa-solid fa-globe"></i> Web Research</div><p>Real-time search and web synthesis to provide grounded, up-to-date answers for news and research.</p></div>
         <div class="doc-card reveal slide-up"><div class="doc-card-title"><i class="fa-solid fa-microphone"></i> Voice &amp; Audio</div><p>Integrated Text-to-Speech (TTS) and Whisper speech transcription for hands-free voice interactions.</p></div>
@@ -497,7 +497,7 @@
         <div class="doc-block">
           <h3>Core System Components</h3>
           <div class="component-list">
-            <div><h4><i class="fa-solid fa-robot"></i> Baymax — Intelligent Router</h4><p>Baymax is the central routing engine of Heros. It evaluates user prompts, identifies task intent (general chat, coding, file analysis, web search, voice), and routes requests to the best available provider (Gemini, OpenRouter, Groq) with zero manual configuration.</p></div>
+            <div><h4><img class="face-icon" src="{% static 'images/heros-face.png' %}" alt="" /> Baymax — Intelligent Router</h4><p>Baymax is the central routing engine of Heros. It evaluates user prompts, identifies task intent (general chat, coding, file analysis, web search, voice), and routes requests to the best available provider (Gemini, OpenRouter, Groq) with zero manual configuration.</p></div>
             <div><h4><i class="fa-solid fa-layer-group"></i> Halo — Task Orchestrator</h4><p>Halo handles complex, multi-step tasks requiring coordinated AI execution, recursive tool calls, and background workflow execution.</p></div>
             <div><h4><i class="fa-solid fa-window-maximize"></i> Zeno — Browser Extension</h4><p>Zeno brings Heros directly into your web browser, allowing text summarization, webpage Q&amp;A, and quick AI prompts without leaving your current page.</p></div>
             <div><h4><i class="fa-solid fa-headphones"></i> Zuno — Voice &amp; Music Experience</h4><p>Zuno powers voice-driven music requests, audio playback, and hands-free assistant operations.</p></div>
@@ -565,7 +565,7 @@ res = client.chat.completions.create(
       <div class="section-head reveal slide-up">
         <span class="section-eyebrow">Got questions?</span>
         <h2>Frequently Asked Questions</h2>
-        <p>Everything you need to know about the Heros AI ecosystem, failover routing, and setup.</p>
+        <p>Everything you need to know about the Heros ecosystem, failover routing, and setup.</p>
       </div>
       <div class="faq-accordion">
         <div class="faq-item">
@@ -590,7 +590,7 @@ res = client.chat.completions.create(
 
   <!-- ═══════════ CTA ═══════════ -->
   <section class="cta-band reveal scale">
-    <img src="{% static 'images/Hero_ai.png' %}" alt="" class="cta-logo" />
+    <img src="{% static 'images/heros-mascot.png' %}" alt="" class="cta-logo" />
     <h2>Bring your own keys.<br />Never worry about downtime again.</h2>
     <p>Free, open source, and self-hostable. Connect Gemini, OpenRouter, and Groq in under a minute.</p>
     <div class="cta-actions">
@@ -613,7 +613,7 @@ res = client.chat.completions.create(
       </div>
       <ol class="changelog reveal slide-up">
         <li><span class="cl-ic"><i class="fa-solid fa-bolt"></i></span><div><strong>Live Pause &amp; Abort Feature</strong><p>Cancel long-running AI generations instantly without ghost memory leaks into your database history.</p></div></li>
-        <li><span class="cl-ic"><i class="fa-solid fa-brain"></i></span><div><strong>Upgraded Model Fallbacks</strong><p>Added Gemini 3.6-flash, Llama 3.2, and Nemotron to the core routing chain for unprecedented intelligence.</p></div></li>
+        <li><span class="cl-ic"><i class="fa-solid fa-brain"></i></span><div><strong>Upgraded Fallbacks</strong><p>Added Gemini 3.6-flash, Llama 3.2, and Nemotron to the core routing chain for unprecedented intelligence.</p></div></li>
         <li><span class="cl-ic"><i class="fa-solid fa-music"></i></span><div><strong>Zeno Media Switcher</strong><p>Zeno &amp; Zuno now dynamically switch between YouTube (video tutorials) and YT Music (albums &amp; tracks) based on intent.</p></div></li>
         <li><span class="cl-ic"><i class="fa-solid fa-globe"></i></span><div><strong>Serpstack &amp; Serply Web Engines</strong><p>Dramatically improved live search results by integrating secondary search engines alongside duckduckgo.</p></div></li>
       </ol>
@@ -624,7 +624,7 @@ res = client.chat.completions.create(
   <footer class="footer-refined">
     <div class="footer-grid">
       <div class="footer-brand-col">
-        <div class="brand"><img src="{% static 'images/Hero_ai.png' %}" class="brand-logo" alt="" /> <span class="brand-word">Heros</span></div>
+        <div class="brand"><img src="{% static 'images/heros-face.png' %}" class="brand-logo" alt="" /> <span class="brand-word">Heros</span></div>
         <p class="brand-desc">The resilient, multi-tier AI routing gateway built for guaranteed uptime and privacy.</p>
         <div class="status-indicator"><span class="dot pulse"></span> All Systems Operational</div>
       </div>
@@ -658,7 +658,7 @@ res = client.chat.completions.create(
       </div>
     </div>
     <div class="footer-bottom">
-      <span>&copy; 2026 Heros AI platform. Licensed under MIT.</span>
+      <span>&copy; 2026 Heros platform. Licensed under MIT.</span>
       <div class="footer-socials">
         <a href="https://github.com/Hudsonmathew1910/Hero-s-AI" target="_blank" rel="noopener" aria-label="GitHub"><i class="fa-brands fa-github"></i></a>
         <a href="#" aria-label="X (Twitter)"><i class="fa-brands fa-x-twitter"></i></a>
@@ -683,7 +683,7 @@ res = client.chat.completions.create(
         <div class="promo-tx"><strong>Heros Platform API Key</strong><span class="mono">sk-hero-...</span></div>
         <a href="/platform/?tab=apikeys" class="btn btn-sm"><i class="fa-solid fa-key"></i> Get Heros API Key</a>
       </div>
-      <p class="promo-desc">Generate secret API keys from the developer console to access Heros AI endpoints, track usage tokens, and manage dedicated project workspaces.</p>
+      <p class="promo-desc">Generate secret API keys from the developer console to access Heros endpoints, track usage tokens, and manage dedicated project workspaces.</p>
 
       <div class="key-field">
         <label for="geminiKey"><span class="provider-dot t1"></span> Gemini API Key <span class="hint">tier 1 · <a href="https://aistudio.google.com/" target="_blank" rel="noopener" class="label-link">Get Key <i class="fa-solid fa-arrow-up-right-from-square"></i></a></span></label>
@@ -748,7 +748,7 @@ res = client.chat.completions.create(
           <button type="button" class="toggle-vis" data-target="landingLoginPassword" aria-label="Show password"><i class="fa-solid fa-eye"></i></button>
         </div>
       </div>
-      <p class="login-alt">New to Heros? <a href="{% url 'home' %}?action=signup">Create a free account</a> — or <a href="{% url 'home' %}">try Halo without signing in</a>.</p>
+      <p class="login-alt">New to Heros? <a href="{% url 'home' %}?action=signup">Create a free account</a> — or <a href="{% url 'home' %}">try Baymax without signing in</a>.</p>
     </div>
     <div class="modal-foot">
       <button class="btn btn-outline" id="cancelLoginBtn" type="button">Cancel</button>

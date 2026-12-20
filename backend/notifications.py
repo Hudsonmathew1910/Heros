@@ -1,6 +1,6 @@
 """
 backend/notifications.py
-Handles email sending and notification dispatching for Heros AI platform.
+Handles email sending and notification dispatching for Heros platform.
 Respects user notification preferences configured in the Setting model.
 """
 import logging
@@ -38,7 +38,7 @@ def render_email_html(subject, body_text):
         <!-- Header -->
         <tr>
             <td style="padding: 24px 30px; background: linear-gradient(135deg, #312e81 0%, #1e1b4b 100%); text-align: left; border-bottom: 1px solid rgba(255,255,255,0.1);">
-                <h2 style="margin: 0; color: #ffffff; font-size: 20px; font-weight: 700; letter-spacing: -0.5px;">⚡ Heros AI</h2>
+                <h2 style="margin: 0; color: #ffffff; font-size: 20px; font-weight: 700; letter-spacing: -0.5px;">⚡ Heros</h2>
                 <p style="margin: 4px 0 0 0; color: #a5b4fc; font-size: 13px;">Official Notification & Platform Update</p>
             </td>
         </tr>
@@ -54,8 +54,8 @@ def render_email_html(subject, body_text):
         <!-- Footer -->
         <tr>
             <td style="padding: 20px 30px; background-color: #0f172a; border-top: 1px solid #334155; text-align: center; font-size: 12px; color: #64748b;">
-                <p style="margin: 0 0 6px 0;">Sent with ❤️ by <strong>Heros AI Platform Engine</strong></p>
-                <p style="margin: 0;">You received this message based on your Heros AI Developer notification settings.</p>
+                <p style="margin: 0 0 6px 0;">Sent with ❤️ by <strong>Heros Platform Engine</strong></p>
+                <p style="margin: 0;">You received this message based on your Heros Developer notification settings.</p>
             </td>
         </tr>
     </table>
@@ -156,15 +156,15 @@ def send_daily_usage_summary():
         avg_latency = round(totals['avg_lat'] or 0, 1)
 
         portal_url = get_portal_url()
-        subject = f"Heros AI - Your Daily API Usage Digest ({now.strftime('%b %d, %Y')})"
+        subject = f"Heros - Your Daily API Usage Digest ({now.strftime('%b %d, %Y')})"
         body = (
             f"Hello {user.name},\n\n"
             f"Here is your daily usage summary for the past 24 hours:\n\n"
             f"• Total Requests: {reqs:,}\n"
             f"• Total Tokens Processed: {tokens:,}\n"
             f"• Average Latency: {avg_latency} ms\n\n"
-            f"View detailed logs and API analytics on your Heros AI Developer Portal:\n{portal_url}/platform\n\n"
-            f"— Heros AI Team\n"
+            f"View detailed logs and API analytics on your Heros Developer Portal:\n{portal_url}/platform\n\n"
+            f"— Heros Team\n"
             f"To adjust your notification preferences, visit your Developer Settings."
         )
 
@@ -194,13 +194,13 @@ def send_quota_alert(user, usage_percentage):
 
     from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@heros.ai')
     portal_url = get_portal_url()
-    subject = f"⚠️ Heros AI Quota Alert: You have used {usage_percentage}% of your rate limit"
+    subject = f"⚠️ Heros Quota Alert: You have used {usage_percentage}% of your rate limit"
     body = (
         f"Hi {user.name},\n\n"
-        f"Your Heros AI Developer account has crossed {usage_percentage}% of its allocated rate limit quota for this period.\n\n"
+        f"Your Heros Developer account has crossed {usage_percentage}% of its allocated rate limit quota for this period.\n\n"
         f"To avoid disruption to your applications, please check your developer portal or upgrade your workspace tier.\n\n"
         f"Portal link: {portal_url}/platform\n\n"
-        f"— Heros AI Infrastructure Team"
+        f"— Heros Infrastructure Team"
     )
 
     send_mail(
