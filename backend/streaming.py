@@ -29,6 +29,14 @@ logger = logging.getLogger(__name__)
 _SEARCH = "SEARCH_REQUIRED"
 _MAKERS = ("@image", "@video", "@voice")
 
+# Some models write "-" as a look-alike character (U+2010, U+2011). It breaks web addresses, commands and code when copied
+# or clicked: hero-s-ai.alwaysdata.net became xn--herosai-806cb.alwaysdata.net.
+_DASHES = str.maketrans("\u2010\u2011", "--")
+
+
+def plain_dashes(text: str) -> str:
+    return text.translate(_DASHES)
+
 
 class ReplyStopped(Exception):
     """The user pressed stop, or another model is already answering."""
@@ -117,6 +125,7 @@ class Attempt:
             self._stream._release(self)
 
     def add(self, piece: str):
+        piece = plain_dashes(piece)
         self._text += piece
         if self._open:
             self._stream._claim(self, piece)

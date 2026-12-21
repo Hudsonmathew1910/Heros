@@ -71,6 +71,8 @@
 
 ## 6. Tech Stack of the Company
 
+This is what HaggLab Tech uses across all its projects. It is not what Heros is built with: that is under "Heros" in part 5.
+
 - **Languages and frameworks:** Python, Django, FastAPI, React, Next.js, TypeScript, HTML, CSS and JavaScript
 - **Database:** PostgreSQL
 - **AI and machine learning:** LangChain, pgvector, Pinecone, Gemini, OpenRouter, Groq, scikit-learn, XGBoost, CatBoost, Pandas

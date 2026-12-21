@@ -38,6 +38,13 @@ class ReplyStreamTests(SimpleTestCase):
             self.assertEqual(a.finish(), "SEARCH_REQUIRED: gold price")
         self.assertEqual(self.events, [])
 
+    def test_look_alike_dashes_become_normal_ones(self):
+        with self.stream.attempt() as a:
+            a.add("See https://hero\u2010s")
+            a.add("\u2011ai.alwaysdata.net")
+            self.assertEqual(a.finish(), "See https://hero-s-ai.alwaysdata.net")
+        self.assertEqual("".join(self.events), "See https://hero-s-ai.alwaysdata.net")
+
     def test_a_maker_without_the_keyword_is_not_shown_either(self):
         with self.stream.attempt() as a:
             for piece in ("@vo", "ice Hello", " there.\n\nBye."):

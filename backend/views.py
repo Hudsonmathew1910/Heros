@@ -56,7 +56,7 @@ from . import chat_files, company, elevenlabs, make_files, media_router, memory,
 from .connectors import CONNECTORS
 from .mcp_servers import PRESETS, McpServer
 from .toolbox import Toolbox, split_mentions
-from .streaming import stream_response
+from .streaming import plain_dashes, stream_response
 from .utils import clean_title, safe_error_response
 from . import llm_registry
 from .usage_tracker import (
@@ -1481,7 +1481,7 @@ def chat_api(request):
             reply = "Something went wrong. Please try again later."
             
         # Strip LLM-generated citation artifacts (e.g. 【DuckDuckGo†Result 3】)
-        reply = re.sub(r'【.*?】', '', reply)
+        reply = plain_dashes(re.sub(r'【.*?】', '', reply))
         reply = make_files.tidy(reply)
         if handler_ok:
             made = baymax.tools.skill and make_files.skill_makes(baymax.tools.skill.instructions)

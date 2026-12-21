@@ -26,6 +26,7 @@ from backend.accounts import cookie_user
 from backend.file_safety import content_problem
 from backend.models import Api
 from backend.encryption import decrypt_api_key
+from backend.streaming import plain_dashes
 from backend.utils import clean_title, safe_error_response
 from backend.usage_tracker import (
     INF_GUEST_UPLOAD_LIMIT, INF_GUEST_CHAT_LIMIT,
@@ -466,6 +467,7 @@ def chat(request):
             generator = query_session(session, question if used_skills else user_message, gemini_key, history, skill_text)
             for chunk in generator:
                 if chunk["type"] == "final":
+                    chunk["reply"] = plain_dashes(chunk["reply"])
                     if used_skills:
                         chunk["skills"] = used_skills
                         if not chunk.get("error"):

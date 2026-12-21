@@ -1655,7 +1655,7 @@ const INLINE_MATH = /(?<![\\$\w])\$(?![\s$])([^$\n]*[^\s$\\])\$(?![$\d])/g;
 function _isPrice(inner) { return /^\d.*[a-z]{3,}/i.test(inner) && !/[\\^_=]/.test(inner); }
 
 function formatContent(raw, streaming = false) {
-  let text = raw || '';
+  let text = (raw || '').replace(/[\u2010\u2011]/g, '-');     // look-alike dashes in older replies break web addresses
 
   // ── Files Heros made become cards (see tools.js) ──────────────
   const fileCards = [];
