@@ -6,10 +6,102 @@
     "Check availability: python backend/test_llm_availability.py",
     "Not in here on purpose: Infinsight embedding models (infinsight/Embedding.py) — changing them requires re-indexing Pinecone.",
     "'own_server' models run on a server you host (address in .env, HALO_V22_URL), so the weekly check leaves them alone.",
+    "'media' is for pictures and voice (backend/media_router.py): [provider, model] in the order to try. The weekly check leaves it alone.",
     "'embeddings' is for Memory (backend/memory.py). After a change the memories are embedded again by themselves."
   ],
   "embeddings": {
     "gemini": "gemini-embedding-001"
+  },
+  "media": {
+    "vision": [
+      ["gemini", "gemini-3.5-flash-lite"],
+      ["gemini", "gemini-3.6-flash"],
+      ["cloudflare", "@cf/google/gemma-4-26b-a4b-it"]
+    ],
+    "image": [
+      ["cloudflare", "@cf/black-forest-labs/flux-1-schnell"],
+      ["pollinations", "black-forest-labs/flux.1-schnell"],
+      ["wavespeed", "wavespeed-ai/flux-schnell"]
+    ],
+    "video": [
+      ["wavespeed", "wavespeed-ai/wan-2.2/t2v-480p-ultra-fast"]
+    ],
+    "video_sound": [
+      ["wavespeed", "pruna-ai/p-video/text-to-video"]
+    ],
+    "photo": [
+      ["pexels", ""],
+      ["openverse", ""]
+    ],
+    "footage": [
+      ["pexels", ""]
+    ],
+    "voice": [
+      ["cloudflare", "@cf/deepgram/aura-1"],
+      ["pollinations", "openai/tts-1"],
+      ["elevenlabs", "eleven_multilingual_v2"]
+    ],
+    "sound": [
+      ["elevenlabs", "eleven_text_to_sound_v3"]
+    ],
+    "music": [
+      ["elevenlabs", "music_v2_5"]
+    ],
+    "dialogue": [
+      ["elevenlabs", "eleven_v3"]
+    ],
+    "design": [
+      ["elevenlabs", "eleven_ttv_v3"]
+    ],
+    "keep": [
+      ["elevenlabs", ""]
+    ],
+    "change": [
+      ["elevenlabs", "eleven_multilingual_sts_v2"]
+    ],
+    "clean": [
+      ["elevenlabs", ""]
+    ],
+    "dub": [
+      ["elevenlabs", "dubbing_v2.5"]
+    ],
+    "lipsync": [
+      ["elevenlabs", "eleven_lipsync_v1"]
+    ],
+    "split": [
+      ["elevenlabs", ""]
+    ],
+    "score": [
+      ["elevenlabs", ""]
+    ],
+    "transcript": [
+      ["elevenlabs", "scribe_v3"]
+    ],
+    "subtitles": [
+      ["elevenlabs", "scribe_v3"]
+    ],
+    "clone": [
+      ["elevenlabs", ""]
+    ],
+    "voices": [
+      ["elevenlabs", ""]
+    ],
+    "elevenlabs_image": [
+      ["elevenlabs", "gemini-3.1-flash-image"]
+    ],
+    "elevenlabs_video": [
+      ["elevenlabs", "veo-3.1-fast-generate-001"]
+    ],
+    "read_aloud": [
+      ["gemini", "gemini-3.8-flash-lite-tts"],
+      ["edge", ""],
+      ["google", ""]
+    ],
+    "voice_live": [
+      ["edge", ""],
+      ["gemini", "gemini-3.8-flash-lite-tts"],
+      ["google", ""]
+    ]
   },
   "own_server": {
     "halo_v22": "hudsonmathew/Halo-Hero-AI-8B-v2.2"

@@ -27,6 +27,7 @@ from backend.search_router import get_search_query
 logger = logging.getLogger(__name__)
 
 _SEARCH = "SEARCH_REQUIRED"
+_MAKERS = ("@image", "@video", "@voice")
 
 
 class ReplyStopped(Exception):
@@ -35,6 +36,10 @@ class ReplyStopped(Exception):
 
 def _may_be_search_request(text: str) -> bool:
     """True while the start of a reply could still become a SEARCH_REQUIRED line, which is never shown."""
+    bare = re.match(r"[^\w@]*(@\w*)(.?)", text, re.DOTALL)         # the same without the keyword, see search_router
+    if bare:
+        name = bare[1].lower()
+        return name in _MAKERS if bare[2] else any(m.startswith(name) for m in _MAKERS)
     start = re.sub(r"^\W+", "", text).upper()[:len(_SEARCH)]
     return _SEARCH.startswith(start)
 

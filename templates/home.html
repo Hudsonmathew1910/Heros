@@ -186,7 +186,8 @@
                   <i class="fa-solid fa-plus"></i>
                 </button>
                 <div class="menu plus-menu" id="plusMenu">
-                  <button type="button" class="menu-item" onclick="triggerAttach()"><i class="fa-solid fa-paperclip"></i>Add files <span class="menu-hint authed-only">PDF, DOC, TXT</span><span class="badge guest-only">Sign in</span></button>
+                  <button type="button" class="menu-item" onclick="triggerAttach()"><i class="fa-solid fa-paperclip"></i>Add files <span class="menu-hint authed-only">Docs, photos, audio</span><span class="badge guest-only">Sign in</span></button>
+                  <button type="button" class="menu-item" onclick="openFilePicker()"><i class="fa-solid fa-folder-open"></i>Files <span class="badge guest-only">Sign in</span></button>
                   <div class="menu-sep"></div>
                   <button type="button" class="menu-item" onclick="setMode('websearch')"><i class="fa-solid fa-globe"></i>Search the web <span class="badge guest-only">Sign in</span></button>
                   <button type="button" class="menu-item" onclick="setModeCodingAndPrompt()"><i class="fa-solid fa-code"></i>Write code <span class="badge guest-only">Sign in</span></button>
@@ -200,7 +201,7 @@
                   <button type="button" class="menu-item" onclick="closePlusMenu(); openVoiceMode();"><i class="fa-solid fa-circle-dot"></i>Voice mode (full screen)</button>
                 </div>
               </div>
-              <input type="file" id="fileInput" accept=".pdf,.doc,.docx,.txt,.skill" multiple onchange="handleFiles(this.files)" hidden />
+              <input type="file" id="fileInput" accept=".pdf,.doc,.docx,.txt,.jpg,.jpeg,.png,.webp,.gif,.mp3,.wav,.m4a,.flac,.ogg,.mp4,.mov,.skill" multiple onchange="handleFiles(this.files)" hidden />
 
               <button type="button" id="searchToggleBtn" class="tool-chip active guest-locked" onclick="toggleSearchMode()" data-tip="Web search" data-tip-pos="top">
                 <i class="fa-solid fa-globe"></i><span>Search</span>
@@ -411,6 +412,7 @@
         <button type="button" class="settings-nav-item" id="snav-personalization" onclick="switchSettingsNav('personalization')"><i class="fa-regular fa-user"></i> Personalization</button>
         <button type="button" class="settings-nav-item" id="snav-instructions" onclick="switchSettingsNav('instructions')"><img class="face-icon" src="{% static 'images/heros-face.png' %}" alt="" /> Custom Instructions</button>
         <button type="button" class="settings-nav-item" id="snav-memory" onclick="switchSettingsNav('memory')"><i class="fa-solid fa-brain"></i> Memory</button>
+        <button type="button" class="settings-nav-item" id="snav-storage" onclick="switchSettingsNav('storage')"><i class="fa-solid fa-folder-open"></i> File manager</button>
         <button type="button" class="settings-nav-item" id="snav-developer" onclick="switchSettingsNav('developer')"><i class="fa-solid fa-code"></i> Developer</button>
         <div class="settings-nav-section-label">More</div>
         <button type="button" class="settings-nav-item" id="snav-account" onclick="switchSettingsNav('account')"><i class="fa-regular fa-id-card"></i> Account</button>
@@ -534,6 +536,13 @@ Rules:
           <div class="app-list" id="memoryList"></div>
         </section>
 
+        <!-- File manager (storage.js) -->
+        <section class="settings-panel" id="spanel-storage">
+          <h2 class="settings-panel-title">File manager</h2>
+          <p class="panel-lede">Everything you uploaded and everything Heros made for you. When a space is full, delete something to add more.</p>
+          <div id="storageSpaces"></div>
+        </section>
+
         <!-- Developer -->
         <section class="settings-panel" id="spanel-developer">
           <h2 class="settings-panel-title">Developer Platform</h2>
@@ -635,7 +644,7 @@ Rules:
           <div class="app-list" id="skillList"></div>
           </div>
           <div class="tool-pane" id="toolPane-connectors" role="tabpanel" aria-labelledby="toolTab-connectors">
-          <p class="panel-lede">Live services Heros can look things up in. It picks one by itself when your question needs it. Type <b>@</b> to choose one yourself. They only read, and never change anything.</p>
+          <p class="panel-lede">Live services Heros can look things up in. It picks one by itself when your question needs it. Type <b>@</b> to choose one yourself. They never change anything in your accounts, except when you ask to save a voice at ElevenLabs.</p>
           <div class="app-list" id="connectorList"></div>
           </div>
           <div class="tool-pane" id="toolPane-mcp" role="tabpanel" aria-labelledby="toolTab-mcp">
@@ -800,5 +809,7 @@ Rules:
   {{ dev_models|json_script:"devModelsData" }}
   <script src="{% static 'heros/js/tools.js' %}" defer></script>
   <script src="{% static 'heros/js/memory.js' %}" defer></script>
+  <script src="{% static 'heros/js/storage.js' %}" defer></script>
+  <script src="{% static 'heros/js/viewer.js' %}" defer></script>
   <script src="{% static 'heros/js/chat.js' %}" defer></script>
 {% endblock %}

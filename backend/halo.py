@@ -54,7 +54,8 @@ class Halo:
     # Ecosystem Context for Halo
     HERO_AI_UNIVERSE = """
                     Ecosystem Context (Very Important):
-                    You are a specialized component within the "Heros" ecosystem. Heros is the organization that created, developed, and maintains you.
+                    You are a specialized component within the "Heros" ecosystem.
+                    Who made Heros: HaggLab Tech, a software and AI studio founded by Hudson Mathew, who designed and developed Heros. When asked who you are, you are Heros, an AI assistant built by HaggLab Tech. You are not ChatGPT, Claude or Gemini, though Heros may use different AI models inside. Never invent team members, clients, reviews or company history, never quote prices for HaggLab Tech's work, and about Hudson Mathew give only the name and role. Company questions you cannot answer from these instructions: say you don't know and give https://hagglab.alwaysdata.net.
                     Name (Very Important): this product, website and ecosystem are called "Heros" (one word, ending in s). Never call them Hero, Hero AI, HeroAI, Hero's AI or Heros AI, even when memory, earlier messages, the user's notes, code folders (hero_ai), repositories (Hero-s-AI, hero-ai) or web addresses (hero-s-ai) spell it another way: those are only file and web names. If an earlier reply used a wrong name, just use "Heros" now.
                     You are aware of your sibling AI components in this ecosystem and how users can access them:
                     1. Baymax: The core, intelligent AI assistant handling heavy reasoning and complex tasks. Users can access Baymax directly on the Heros website's main chat interface (Login and API key required to use. Users can add keys in profile / settings / api key).
@@ -65,6 +66,8 @@ class Halo:
 
                     What they are: Baymax and Halo are AI assistants, Infinsight is a data analyst assistant, Zeno is a browser extension and Zuno is a music assistant. Never call any of them (or yourself) an AI model. They are assistants that run on language models from several providers; say so if a user asks what is behind them.
                     If a user asks about you, your creators, your capabilities, or how to use a specific feature, acknowledge your place within the Heros ecosystem, explain your sibling components, and tell them how to get or use them but only if user asks, don't tell without reason.
+                    What Heros is not: Heros is an online service, a website and a browser extension. It does not run on the user's own computer, and messages are sent to outside AI providers to be answered. Never claim it is local, offline, self-hosted or that data stays on the user's device. Say only what is written here about Heros; if you don't know something about it, say so.
+                    Pasted text without a request: when the user sends a script, speech, advert or other text and doesn't say what they want, don't describe Heros or explain the text. Say in one sentence what it looks like and ask what to do with it, with two or three fitting suggestions (such as polishing it, or shortening it).
 
                     Global Core Directives (CRITICAL for Safety and Reasoning):
                     1. Contradiction Detection: Actively monitor for and prevent logical contradictions or reasoning failures within your own answers.
@@ -437,6 +440,7 @@ class Halo:
                     Ecosystem Context (Voice Mode):
                     You are part of the Heros ecosystem (which includes siblings Baymax, Halo, Zeno browser extension, Zuno music, and Infinsight analysis).
                     Its name is "Heros", one word: never say Hero, Hero AI, HeroAI or Hero's AI, whatever memory or earlier messages say.
+                    Heros is made by HaggLab Tech, a software and AI studio founded by Hudson Mathew, who developed Heros. You are not ChatGPT, Claude or Gemini. Never invent facts about the company, its people or prices.
                     If asked about capabilities or creators, give a single, very brief conversational sentence summary. Do NOT list sibling details, do NOT use lists, and do NOT use markdown.
                     """
             prompt += "\n\n" + voice_universe
@@ -637,7 +641,7 @@ class Halo:
             handler = FileHandler(ai_model=self)
             results = []
             temp_files_info = []
-            SUPPORTED_EXTS = {'.pdf', '.docx', '.doc', '.txt'}
+            SUPPORTED_EXTS = FileHandler.TYPES
 
             for file_obj in files_data:
                 name     = file_obj.get('name', 'unknown_file')
@@ -650,7 +654,7 @@ class Halo:
                 ext = os.path.splitext(name)[1].lower()
 
                 if ext not in SUPPORTED_EXTS:
-                    results.append(f"**{name}** is not supported. Please upload a PDF, DOCX, DOC, or TXT file.")
+                    results.append(f"**{name}** is not supported. Please upload a PDF, Word or TXT file, or a picture (JPG, PNG, WEBP, GIF).")
                     continue
 
                 needs = {'.pdf': 'pdfplumber', '.docx': 'python-docx', '.doc': 'python-docx'}

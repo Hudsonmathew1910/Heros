@@ -370,12 +370,48 @@ class ChatFileTests(_ChatCase):
         with patch.object(chat_files, "MAX_FILE_BYTES", 20):
             self.assertIsNone(chat_files.keep(self.user, chat.history_id, [self.FILE])[0]["id"])
         size = len(chat_files._pack(b"a" * 100))
-        with patch.object(chat_files, "MAX_USER_BYTES", size * 2):
-            files = [{"name": f"{c}.txt", "dataUrl": data_url(c.encode() * 100)} for c in "abc"]
-            chat_files.keep(self.user, chat.history_id, files)
-        shown = chat_files.of_chats([chat.history_id])[chat.history_id]
-        self.assertEqual([f["available"] for f in shown], [False, True, True])
-        self.assertEqual(self.client.get(f"/api/files/{shown[0]['id']}").status_code, 404)
+        files = [{"name": f"{c}.txt", "dataUrl": data_url(c.encode() * 100)} for c in "abc"]
+        with patch.object(chat_files, "MAX_SPACE", {True: 0, False: size * 2}):
+            kept = chat_files.keep(self.user, chat.history_id, files)
+            self.assertEqual([f.get("why") for f in kept], [None, None, "full"])        # nothing older is thrown away
+            self.assertEqual([f["name"] for f in chat_files.of_chats([chat.history_id])[chat.history_id]], ["a.txt", "b.txt"])
+            # The same message again, with one file less and a new one: only what stays counts
+            self.assertIsNone(chat_files.uploads_full(self.user, [kept[0], files[2]], chat.history_id))
+            self.assertEqual(chat_files.uploads_full(self.user, [files[2]])["used"], size * 2)
+
+    def test_full_upload_storage_asks_first(self):
+        with patch.object(chat_files, "MAX_SPACE", {True: 0, False: 10}):
+            data = self.chat("summarize", mode="file_handle", files=[self.FILE], save_files=True)
+            self.assertEqual((data["status"], data["storage_full"]["space"], data["storage_full"]["limit"]), ("fail", "uploads", 10))
+            self.assertEqual(Chat.objects.count(), 0)
+            data = self.chat("summarize", mode="file_handle", files=[self.FILE], save_files=False)      # "Send without saving"
+            self.assertEqual((data["status"], data["files"][0]["id"], data["files"][0]["why"]), ("success", None, "choice"))
+            self.assertIn("Bluebird", self.text)
+            data = self.chat("summarize", mode="file_handle", files=[self.FILE])                        # Zeno and voice cannot ask
+            self.assertEqual((data["status"], data["files"][0]["why"]), ("success", "full"))
+            self.assertEqual(self.chat("x", mode="file_handle", files=[self.FILE], save_files=True, temporary_chat=True)["status"], "success")
+
+    def test_storage_page_and_delete(self):
+        data = self.chat("summarize", mode="file_handle", files=[self.FILE])
+        file_id = data["files"][0]["id"]
+        page = self.client.get("/api/storage").json()
+        self.assertEqual([(f["id"], f["name"], f["space"], f["chat"]) for f in page["files"]], [(file_id, "notes.txt", "uploads", data["session_id"])])
+        self.assertEqual((page["spaces"]["uploads"]["used"], page["spaces"]["made"]["used"]), (page["files"][0]["size"], 0))
+        for bad in ({}, {"ids": "x"}, {"ids": ["nope"]}, {"ids": []}):
+            self.assertEqual(self.post("/api/files/delete", bad).status_code, 400)
+        self.login(self.other)
+        self.assertEqual(self.post("/api/files/delete", {"ids": [file_id]}).json()["deleted"], 0)
+        self.assertEqual(self.client.get("/api/storage").json()["files"], [])
+        self.login(self.user)
+        self.assertEqual(self.post("/api/files/delete", {"ids": [file_id]}).json()["deleted"], 1)
+        row = ChatFile.objects.get()
+        self.assertEqual((row.data, row.stored, row.text), (None, 0, ""))
+        messages = self.client.get(f"/api/chat/history/{data['session_id']}").json()["messages"]
+        self.assertFalse(messages[0]["files"][0]["available"])
+        self.chat("what was in it?", session_id=data["session_id"], send_history=messages)
+        self.assertIn("has deleted it since", self.histories[-1][0]["content"])
+        self.client.logout()
+        self.assertEqual(self.client.get("/api/storage").status_code, 401)
 
     def test_bad_input(self):
         for files in ("x", [5], [{"id": "nope"}], [{"name": None, "dataUrl": "data:,"}]):

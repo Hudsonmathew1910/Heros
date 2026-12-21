@@ -25,7 +25,7 @@
         <li><a href="#models">Assistants</a></li>
         <li><a href="#products">Products</a></li>
         <li><a href="#documents">Documents</a></li>
-        <li><a href="#company">Company</a></li>
+        <li><a href="{% url 'hagglab' %}">HaggLab Tech</a></li>
         <li><a href="https://github.com/Hudsonmathew1910/Hero-s-AI" target="_blank" rel="noopener">GitHub</a></li>
       </ul>
       <div class="nav-actions">
@@ -550,11 +550,13 @@ res = client.chat.completions.create(
     <div class="container narrow">
       <div class="section-head left reveal slide-up">
         <span class="section-eyebrow">About us</span>
-        <h2>The Heros Company</h2>
+        {% include "partials/hagglab_mark.html" %}
+        <h2>Heros is made by HaggLab Tech.</h2>
       </div>
       <div class="company-copy reveal slide-up">
-        <p>Born out of the frustration of endless API outages, Heros is built on the philosophy that your workflow should never break. We are a passionate team of engineers and AI enthusiasts dedicated to building resilient, fault-tolerant infrastructure that gracefully handles the chaos of the modern web.</p>
-        <p>Whether you're a developer building the next generation of LLM applications, or an enterprise needing guaranteed uptime, our ecosystem—from our robust Django core to our seamlessly integrated Zeno &amp; Zuno browser extension—is designed to empower you with unbroken context, lightning-fast inference, and intelligent background capabilities. We believe in open-source collaboration, extreme reliability, and giving control back to the user.</p>
+        <p>HaggLab Tech is a software and AI studio founded by Hudson Mathew, who designed and developed Heros. It builds websites, web apps, AI assistants, data tools and automation, each around one clear problem.</p>
+        <p>Heros is its main product. It started with a simple annoyance: AI services go down in the middle of your work. So when one model fails, Heros asks the next one and keeps your conversation.</p>
+        <a href="{% url 'hagglab' %}" class="btn btn-outline">More about HaggLab Tech <i class="fa-solid fa-arrow-right"></i></a>
       </div>
     </div>
   </section>
@@ -641,9 +643,12 @@ res = client.chat.completions.create(
         <h5>Resources</h5>
         <ul>
           <li><a href="#documents">Documentation</a></li>
+          <li><a href="{% url 'hagglab' %}">About HaggLab Tech</a></li>
           <li><a href="{% url 'terms' %}">Terms &amp; Policies</a></li>
           <li><a href="{% url 'privacy' %}">Security Architecture &amp; Privacy</a></li>
-          <li>{% if is_authenticated %}<a href="{% url 'platform' %}?tab=help">Help &amp; Support</a>{% else %}<a href="mailto:huddy1910@gmail.com">Help &amp; Support</a>{% endif %}</li>
+          {% if is_authenticated %}<li><a href="{% url 'platform' %}?tab=help">Help &amp; Support</a></li>{% endif %}
+          <li><a href="mailto:hagglab.tech@gmail.com">Company: hagglab.tech@gmail.com</a></li>
+          <li><a href="mailto:huddy1910@gmail.com">Developer: huddy1910@gmail.com</a></li>
           <li><a href="https://github.com/Hudsonmathew1910/Hero-s-AI" target="_blank" rel="noopener">GitHub Repository</a></li>
         </ul>
       </div>
@@ -658,7 +663,7 @@ res = client.chat.completions.create(
       </div>
     </div>
     <div class="footer-bottom">
-      <span>&copy; 2026 Heros platform. Licensed under MIT.</span>
+      <span>&copy; 2026 Heros, a product of <a href="{% url 'hagglab' %}">HaggLab Tech</a>. Licensed under MIT.</span>
       <div class="footer-socials">
         <a href="https://github.com/Hudsonmathew1910/Hero-s-AI" target="_blank" rel="noopener" aria-label="GitHub"><i class="fa-brands fa-github"></i></a>
         <a href="#" aria-label="X (Twitter)"><i class="fa-brands fa-x-twitter"></i></a>

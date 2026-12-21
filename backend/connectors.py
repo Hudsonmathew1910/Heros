@@ -23,6 +23,8 @@ from xml.etree import ElementTree
 import requests
 from django.core.cache import cache
 
+from backend.elevenlabs import KINDS as ELEVENLABS
+
 _HEADERS = {"User-Agent": "HerosAI/1.0"}
 
 
@@ -354,6 +356,102 @@ def _tv(text, token=None):
     return results
 
 
+def _recipes(text, token=None):
+    api, ingredient, more = "https://www.themealdb.com/api/json/v1/1", re.match(r"\s*with\s+(.+)", text, re.IGNORECASE), []
+    if ingredient:
+        found = _get(f"{api}/filter.php", i=ingredient[1].strip().replace(" ", "_")).get("meals")
+        found = found if isinstance(found, list) else []
+        meals, more = [(_get(f"{api}/lookup.php", i=m["idMeal"]).get("meals") or [None])[0] for m in found[:3]], found[3:15]
+    else:
+        meals = (_get(f"{api}/search.php", s=text.strip()).get("meals") or [])[:3]
+    results = []
+    for m in filter(None, meals):
+        parts = [f"{(m.get(f'strMeasure{i}') or '').strip()} {m[f'strIngredient{i}'].strip()}".strip()
+                 for i in range(1, 21) if (m.get(f"strIngredient{i}") or "").strip()]
+        video = f"\nVideo: {m['strYoutube']}" if m.get("strYoutube") else ""
+        results.append((m["strMeal"], f"https://www.themealdb.com/meal/{m['idMeal']}",
+                        f"From: {m.get('strArea') or '?'} | Kind: {m.get('strCategory') or '?'}\nIngredients: {'; '.join(parts)}\n"
+                        f"Steps: {_plain(m.get('strInstructions'), 2200)}{video}"))
+    if more:
+        results.append(("More dishes with it", "https://www.themealdb.com", ", ".join(m["strMeal"] for m in more)))
+    return results
+
+
+_FOOD_FACTS = (("energy", "energy-kcal", "kcal"), ("fat", "fat", "g"), ("saturated fat", "saturated-fat", "g"), ("carbohydrates", "carbohydrates", "g"),
+               ("sugar", "sugars", "g"), ("fibre", "fiber", "g"), ("protein", "proteins", "g"), ("salt", "salt", "g"))
+
+
+def _food(text, token=None):
+    fields = "code,product_name,brands,quantity,nutriments,nutriscore_grade,ingredients_text"
+
+    def brands(p):
+        said = p.get("brands") or []
+        return said if isinstance(said, str) else ", ".join(b.split(":")[-1] for b in said)
+    code = re.fullmatch(r"\s*(\d{8,14})\s*", text)
+    if code:
+        product = _get(f"https://world.openfoodfacts.org/api/v2/product/{code[1]}.json", fields=fields).get("product")
+        found = [product] if product else []
+    else:
+        words = set(re.findall(r"\w{3,}", text.lower()))
+        ask = dict(q=" ".join(re.findall(r"\w+", text)), page_size=30, fields=fields)
+        try:
+            found = _get("https://search.openfoodfacts.org/search", _seconds=(3, 14), **ask)["hits"]
+        except requests.ConnectTimeout:             # one of its servers often does not answer, the next one does
+            found = _get("https://search.openfoodfacts.org/search", _seconds=(4, 12), **ask)["hits"]
+
+        def fits(p):                # it also finds what only has one of the words in its ingredients
+            return len(words & set(re.findall(r"\w+", f"{p.get('product_name')} {brands(p)}".lower())))
+        found = sorted((p for p in found if p.get("product_name") and fits(p)), key=lambda p: (-fits(p), not p.get("nutriments")))[:3]
+    results = []
+    for p in found:
+        n = p.get("nutriments") or {}
+        facts = [f"{label} {n[f'{key}_100g']:.4g} {unit}" for label, key, unit in _FOOD_FACTS if isinstance(n.get(f"{key}_100g"), (int, float))]
+        grade = str(p.get("nutriscore_grade") or "").upper()
+        results.append((p.get("product_name") or code[1], f"https://world.openfoodfacts.org/product/{p.get('code') or code[1]}",
+                        f"Brand: {brands(p) or '?'} | Size: {p.get('quantity') or '?'} | Nutri-Score: {grade if len(grade) == 1 else 'none'}\n"
+                        f"In 100 g or 100 ml: {', '.join(facts) or 'not known'}\nIngredients: {_plain(p.get('ingredients_text'), 500) or 'not known'}\n"
+                        "Written by volunteers. What the pack says counts"))
+    return results
+
+
+def _route(text, token=None):
+    names = re.split(r"\s+to\s+|\s*(?:->|→)\s*", re.sub(r"^\s*from\s+", "", text, flags=re.IGNORECASE), flags=re.IGNORECASE)
+    names = [n for n in (n.strip(" .?") for n in names) if n][:6]
+    places = [_find_place(n) for n in names]
+    if len(places) < 2 or not all(places):
+        return []
+    data = _get("https://router.project-osrm.org/route/v1/driving/" + ";".join(f"{p['longitude']},{p['latitude']}" for p in places),
+                _seconds=12, overview="false")
+
+    def told(part):
+        km, minutes = part["distance"] / 1000, round(part["duration"] / 60)
+        return f"{km:,.{0 if km >= 10 else 1}f} km, about {f'{minutes // 60} h {minutes % 60} min' if minutes >= 60 else f'{minutes} min'} by car"
+    full = [", ".join(dict.fromkeys(filter(None, (p["name"], p.get("admin1"), p.get("country"))))) for p in places]
+    way = data["routes"][0]
+    lines = [f"{a} to {b}: {told(leg)}" for a, b, leg in zip(full, full[1:], way["legs"])]
+    if len(lines) > 1:
+        lines.append(f"Together: {told(way)}")
+    return [(f"By road from {full[0]} to {full[-1]}", "https://www.openstreetmap.org/directions",
+             "\n".join(lines) + "\nWithout traffic and breaks. For trains and flights the distance is another one")]
+
+
+def _jobs(text, token=None):
+    said = re.match(r"(.*?)\s+in\s+([A-Za-z .]+)$", text.strip())
+    words, country = (said[1], said[2].strip()) if said else (text.strip(), "")
+    found = _get("https://himalayas.app/jobs/api/search", _seconds=12, q=words, **({"country": country} if country else {})).get("jobs") or []
+    if country:                     # without a list of countries, a job is open to everybody
+        found = [j for j in found if not j.get("locationRestrictions") or country.lower() in " ".join(j["locationRestrictions"]).lower()]
+    results = []
+    for j in found[:8]:
+        least, most = j.get("minSalary"), j.get("maxSalary")
+        pay = f"{j.get('currency') or ''} {least:,} to {most or least:,} ({j.get('salaryPeriod') or 'annual'})" if least else "not said"
+        results.append((f"{j['title']} at {j['companyName']}", j.get("guid") or j["applicationLink"],
+                        f"{j.get('employmentType') or '?'} | {', '.join(j.get('seniority') or []) or 'any level'} | Pay: {pay}\n"
+                        f"Open to: {', '.join((j.get('locationRestrictions') or [])[:12]) or 'everywhere'} | "
+                        f"Posted: {date.fromtimestamp(int(j['pubDate'])) if j.get('pubDate') else '?'}\n{_plain(j.get('excerpt'), 300)}"))
+    return results
+
+
 # ── Services with the user's own account ─────────────────────────────────────
 
 # Reading a repository's code, for a review or a question about it
@@ -591,6 +689,8 @@ class Connector:
     check_url: str = ""             # answers 200 when the token works
     private: str = ""               # pattern of inputs that may read the user's own data; "" means all, when connected
     max_chars: int = 8000           # of one lookup, for the AI
+    check: Callable | None = None   # instead of check_url, when one address cannot tell
+    makes: tuple = ()               # what it can make (media_router.KINDS). toolbox.py runs these, there is no lookup
 
     def needs_token(self, text):
         return not self.private or bool(re.match(self.private, text, re.IGNORECASE))
@@ -601,7 +701,108 @@ class Connector:
         return f"connector:{self.id}"
 
 
+def _todoist(text, token=None):
+    if not token:
+        raise NeedsToken()
+    api, headers, text = "https://api.todoist.com/api/v1", {"Authorization": f"Bearer {token}"}, text.strip()
+    query = {"today": "today | overdue", "overdue": "overdue", "week": "7 days | overdue", "all": "", "": ""}.get(text.lower().removesuffix(" tasks"))
+    if query is None:                       # these signs mean something in its search
+        query = "search: " + " ".join(re.sub(r"[&|!()\\,*]", " ", text).split())
+    found = _get(f"{api}/tasks/filter", headers, query=query, limit=50) if query else _get(f"{api}/tasks", headers, limit=50)
+    projects = {p["id"]: p["name"] for p in _get(f"{api}/projects", headers, limit=100).get("results", [])}
+    lines = []
+    for t in found.get("results", []):
+        due = t.get("due") or {}
+        lines.append(" | ".join(filter(None, (
+            f"- {t['content']}", due and f"due {due.get('date')} ({due.get('string') or 'once'})", projects.get(t.get("project_id")),
+            t.get("priority", 1) > 1 and f"priority {5 - t['priority']} of 4", _plain(t.get("description"), 200)))))
+    return [("Your Todoist tasks", "https://app.todoist.com/app/today",
+             f"Today is {date.today()}. " + ("Open tasks:\n" + "\n".join(lines) if lines else "There are no open tasks for this."))]
+
+
+def _pexels_works(token) -> bool:
+    return requests.get("https://api.pexels.com/v1/curated", params={"per_page": 1}, headers={**_HEADERS, "Authorization": token}, timeout=10).ok
+
+
+def _cloudflare_works(token) -> bool:
+    """A token can be right and still not be allowed to use Workers AI."""
+    def ask(path):
+        return requests.get(f"https://api.cloudflare.com/client/v4/accounts{path}", timeout=10,
+                            headers={**_HEADERS, "Authorization": f"Bearer {token}"})
+    accounts = ask("")
+    found = accounts.json().get("result") if accounts.ok else None
+    return bool(found) and ask(f"/{found[0]['id']}/ai/models/search?per_page=1").ok
+
+
+def _elevenlabs_works(token) -> bool:
+    r = requests.get("https://api.elevenlabs.io/v1/user/subscription", headers={**_HEADERS, "xi-api-key": token}, timeout=10)
+    return r.ok or "permission" in r.text       # a key that may only speak is good enough
+
+
 CONNECTORS = {c.id: c for c in (
+    Connector("image", "Picture", "fa-solid fa-image", "Makes a picture, drawing, illustration or logo from a description",
+              "a full description in English of a NEW picture to make: subject, setting, style, colours, light. The only way to "
+              "make a picture, so use it whenever the user asks you to draw, paint, design or generate one, or to change one you "
+              "made (then describe the whole changed picture). Not for charts, diagrams or code, and not for a real photo of something that exists (that is @photo)", None,
+              makes=("image",)),
+    Connector("video", "Video", "fa-solid fa-film", "Makes a short video with your own WaveSpeed credit: 5 seconds without sound ($0.05), or up to 10 seconds with sound ($0.02 a second)",
+              "a full description in English of a NEW video: subject, movement, setting, style, camera. When the user wants sound, music "
+              "or speech, start with 'with sound:' and also describe what is heard, with spoken words in quotes. When they name a "
+              "length, write it in, like '8 seconds' (10 at most). The only way to make a video. It costs the user money, so use it once, and only when they clearly ask for a video, clip or animation", None,
+              makes=("video",)),
+    Connector("voice", "Voice", "fa-solid fa-microphone-lines", "Turns a text into a voice-over you can play and download",
+              "ONLY the exact words to speak, complete, on one line, without stage "
+              "directions or quotes. When the user names a language ('in Tamil'), translate the words into it first and write them in its "
+              "own script. The only way to make a sound file, so use it whenever the user asks for a voice, voice-over, "
+              "narration, audio or mp3, or to say or read a text aloud. When they mean a text from earlier in the chat ('voice for this'), do "
+              "NOT copy it: the whole input is then LAST_MESSAGE for their previous message, or LAST_REPLY for your previous reply. "
+              "Never shorten or change their words. At most 1500 characters. There is one voice, a woman's; no music or singing. When the "
+              "user pastes a script without a request, do not use it yet but offer it", None, makes=("voice",)),
+    Connector("sound", "Sound effect", "fa-solid fa-volume-high", "Makes a short sound effect, such as rain, a door or an engine, with your ElevenLabs credits",
+              "a short description in English of the sound to make. The only way to make a sound effect or noise; not for speech, songs or music", None,
+              makes=("sound",)),
+    Connector("music", "Music", "fa-solid fa-music", "Makes a song or background music from a description, up to 3 minutes. Needs a paid ElevenLabs plan",
+              "a description in English of the music to make: style, mood, instruments, speed, singer or 'instrumental', and the length when the user "
+              "names one. For a song with singing, write the real lyrics yourself (or take theirs), in the language they want, after 'Lyrics:'. The only way to make a song or music; never "
+              "name a real artist. It costs the user money, so use it once, and only when they ask for music to be made, not to play or find a song", None,
+              makes=("music",)),
+    Connector("photo", "Photo", "fa-solid fa-camera", "Finds a real photo that is free to use, from Openverse or your Pexels account",
+              "1 to 5 key words in English. For a real photo of a place, animal, thing or scene that exists, when the user wants to see one or needs one", None,
+              makes=("photo",)),
+    Connector("footage", "Stock video", "fa-solid fa-clapperboard", "Finds a real video that is free to use, with your free Pexels account",
+              "1 to 4 key words in English. For a real, free video of nature, cities, people at work and so on, when the user wants a stock or real "
+              "video. @video invents a new one and costs money", None, makes=("footage",)),
+    # The accounts that make them. "@image" uses the first one that is connected, "@cloudflare" always this one
+    Connector("cloudflare", "Cloudflare", "fa-brands fa-cloudflare", "Pictures, English voice-overs and a second pair of eyes for your photos. Free: about 170 pictures a day",
+              "'image: ' and a full description in English of the picture, or 'voice: ' and the exact words to speak, complete", None,
+              account="required", check=_cloudflare_works, token_url="https://dash.cloudflare.com/profile/api-tokens", makes=("image", "voice"),
+              token_help="Choose Create Token, then the template Workers AI, then Continue and Create. Copy the token. It is free, without a card."),
+    Connector("pollinations", "Pollinations", "fa-solid fa-seedling", "Pictures and voice-overs in many languages, with your own balance there",
+              "'image: ' and a full description in English of the picture, or 'voice: ' and the exact words to speak, complete", None,
+              account="required", check_url="https://gen.pollinations.ai/account/key", token_url="https://enter.pollinations.ai", makes=("image", "voice"),
+              token_help="Sign in, create a secret key (it starts with sk_) and copy it."),
+    Connector("wavespeed", "WaveSpeed", "fa-solid fa-water", "Videos ($0.05, or $0.02 a second with sound) and pictures, with your own credit there",
+              "'video: ' and a full description in English of the video (put 'with sound' and the length in when the user names them), "
+              "or 'image: ' and a full description of the picture", None,
+              account="required", check_url="https://api.wavespeed.ai/api/v3/balance", token_url="https://wavespeed.ai/accesskey", makes=("video", "image"),
+              token_help="Create an access key at WaveSpeed. It uses your own credit there."),
+    Connector("pexels", "Pexels", "fa-solid fa-photo-film", "Real photos and videos of every kind, free to use. Free: 200 searches an hour",
+              "'photo: ' or 'footage: ' and 1 to 5 key words in English", None,
+              account="required", check=_pexels_works, token_url="https://www.pexels.com/api/", makes=("photo", "footage"),
+              token_help="Sign in at Pexels, ask for an API key and copy it. It is free, without a card."),
+    Connector("elevenlabs", "ElevenLabs", "fa-solid fa-wave-square", "Voices, dialogues, music, sound effects, dubbing, lip-sync, transcripts, subtitles, noise removal and more. "
+              "Free: 10,000 credits a month. Music needs a paid plan, its pictures and videos a Pro plan",
+              "one word from this list, a colon, and its input. "
+              "FROM TEXT: 'voice: ' the exact words to speak, complete ('voice by Sarah: ' for a certain voice); 'dialogue: ' several speakers, all in one "
+              "line, like 'Anna (female): Hi! | Ben (male): Hello.'; 'sound: ' a sound effect in English; 'music: ' style, mood, instruments, length and "
+              "any lyrics; 'design: ' a new voice that does not exist yet: age, accent, tone ('design from Sarah: ' to change a voice); 'keep as Name:' saves the "
+              "voice designed last; 'voices:' lists the user's voices; 'image: ' or 'video: ' a full description in English. "
+              "FROM THE SOUND OR VIDEO the user attached or that was made last in this chat: 'transcript:' speech to text; 'subtitles:' an SRT file; 'dub: ' the "
+              "code of the new language, like 'ta' or 'hi'; 'change: ' the voice it should have, by name or like 'deep male'; 'clean:' removes noise; "
+              "'split:' vocals and instruments apart; 'lipsync:' fits the lips in a video to a sound; 'score: ' music that fits a video, with its style; "
+              "'clone as Name:' copies a voice. It uses the user's credits, so do only what they asked for", None,
+              account="required", check=_elevenlabs_works, token_url="https://elevenlabs.io/app/settings/api-keys", makes=("voice", "sound", "image", "video", *ELEVENLABS),
+              token_help="Sign in, open API Keys, create a key and copy it. Give it access to everything, or only to what you want to use. The free plan works."),
     Connector("weather", "Weather", "fa-solid fa-cloud-sun", "Current weather and a 7-day forecast (places from OpenStreetMap)",
               "a place, as 'city, state, country' when you know them", _weather),
     Connector("currency", "Currency", "fa-solid fa-money-bill-transfer", "Exchange rates for 160 currencies",
@@ -629,6 +830,19 @@ CONNECTORS = {c.id: c for c in (
               "the feature name", _mdn),
     Connector("tv", "TV shows", "fa-solid fa-tv", "Shows, channels and next episode dates",
               "the show's name", _tv),
+    Connector("recipes", "Recipes", "fa-solid fa-utensils", "Recipes with amounts and steps from TheMealDB",
+              "the name of one dish, or 'with <one ingredient>'", _recipes),
+    Connector("food", "Food facts", "fa-solid fa-apple-whole", "Calories, sugar and ingredients of packaged food, from Open Food Facts",
+              "a brand and product, or the number below its barcode", _food),
+    Connector("route", "Distance", "fa-solid fa-route", "Distance and driving time between places, from OpenStreetMap",
+              "'<place> to <place>', each with its city or state; more places with another 'to'", _route),
+    Connector("jobs", "Remote jobs", "fa-solid fa-briefcase", "Open remote jobs from Himalayas",
+              "the job or skill in 1 to 3 words, and 'in <country>' when the user names one", _jobs),
+    Connector("todoist", "Todoist", "fa-solid fa-list-check", "Your own Todoist tasks",
+              "'today', 'overdue', 'week', 'all', or key words of a task", _todoist,
+              account="required", check_url="https://api.todoist.com/api/v1/projects",
+              token_url="https://app.todoist.com/app/settings/integrations/developer",
+              token_help="Open Settings, Integrations, Developer, and copy the API token. Heros only reads your tasks."),
     Connector("github", "GitHub", "fa-brands fa-github", "Code, issues and releases of repositories, and your own when connected",
               "'owner/repo', 'owner/repo issues', 'owner/repo code' (its files, to review or explain the code), "
               "'owner/repo path/to/file' (one file or folder), 'my repos', 'my issues', or key words to find repositories", _github,
@@ -645,5 +859,7 @@ CONNECTORS = {c.id: c for c in (
 
 
 def token_works(connector, token) -> bool:
+    if connector.check:
+        return connector.check(token)
     return requests.get(connector.check_url, timeout=10, headers={
         **_HEADERS, "Authorization": f"Bearer {token}", "Notion-Version": "2022-06-28"}).ok

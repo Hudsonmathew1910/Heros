@@ -207,6 +207,15 @@
 /* Attachments shown on a message */
 .msg-files { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; justify-content: flex-end; }
 .msg-content.ai .msg-files { justify-content: flex-start; }
+.ai-row .img-preview { max-width: min(420px, 100%); max-height: 420px; }
+.msg-video { position: relative; width: min(480px, 100%); }
+.msg-video video { display: block; width: 100%; border-radius: var(--radius); border: 1px solid var(--border); }
+.msg-video button { position: absolute; top: 8px; right: 8px; width: 40px; height: 40px; border: 0; border-radius: var(--radius-sm); background: rgba(0, 0, 0, 0.6); color: #fff; cursor: pointer; }
+.msg-audio { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: min(420px, 100%); }
+.msg-audio-name { flex: 0 0 100%; font-size: 0.8rem; text-transform: capitalize; opacity: 0.75; }
+.msg-audio audio { flex: 1; min-width: 0; height: 44px; }
+.msg-audio a { padding: 10px; color: var(--text); }
+.img-link { display: inline-block; max-width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
 .img-preview { max-width: 240px; max-height: 200px; border-radius: var(--radius); border: 1px solid var(--border); object-fit: cover; }
 .file-badge {
   display: inline-flex; align-items: center; gap: 10px;
@@ -222,6 +231,74 @@
 a.file-badge { color: inherit; text-decoration: none; }
 a.file-badge:hover { border-color: var(--border-strong); }
 .file-badge.gone { opacity: 0.6; }
+.fm-name, .viewer-name, .attach-chip { font-feature-settings: "calt" 0; }      /* or "9m2x7" shows a times sign */
+/* The file manager, also as the box of "+" > Files (storage.js) */
+.fm-spaces { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.fm-space { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); font-size: var(--fs-sm); }
+.fm-space > div:first-child { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.fm-space span { color: var(--text-muted); }
+.fm-bar { display: flex; gap: 8px; }
+.fm-bar input { flex: 1; min-width: 0; margin: 0; }
+.fm-bar select { width: auto; margin: 0; }
+.fm-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.fm-kinds .chip { height: 34px; padding: 0 12px; }
+.fm-kinds .chip span { color: var(--text-muted); }
+.fm-kinds .chip[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.fm-kinds .chip[aria-pressed="true"] span { color: inherit; }
+.fm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.fm-grid > p { grid-column: 1 / -1; }
+.fm-file { position: relative; min-width: 0; }
+.fm-face { display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 4 / 3; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); color: var(--text-muted); font-size: 1.6rem; cursor: pointer; }
+.fm-face:hover { border-color: var(--border-strong); }
+.fm-face img { width: 100%; height: 100%; object-fit: cover; }
+.fm-check { position: absolute; top: 6px; left: 6px; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--surface); color: transparent; font-size: 0.75rem; }
+button.fm-check { cursor: pointer; }
+span.fm-check { pointer-events: none; }
+.fm-file.chosen .fm-face { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.fm-file.chosen .fm-check { background: var(--accent); border-color: var(--accent); color: #fff; }
+.fm-name { margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: 500; }
+.fm-about { display: flex; align-items: center; justify-content: space-between; min-height: 28px; font-size: var(--fs-xs); color: var(--text-muted); }
+.fm-actions { display: flex; align-items: center; gap: 8px; padding: 12px 0; font-size: var(--fs-sm); }
+.fm-actions span { flex: 1; color: var(--text-muted); }
+#storageSpaces .fm-actions { position: sticky; bottom: 0; background: var(--surface); border-top: 1px solid var(--border); }
+.modal-panel.file-picker { max-width: 560px; height: min(620px, 88vh); display: flex; flex-direction: column; }
+.file-picker .modal-body { flex: 1; }
+.file-picker .fm-actions { padding: 12px 24px 16px; }
+.file-picker .fm-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
+/* Stored files: the file manager, and the card when it is full (storage.js) */
+.space-bar { height: 8px; border-radius: var(--radius-full); background: var(--surface-2); overflow: hidden; }
+.space-bar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.space-bar.full span { background: var(--danger); }
+.stored-list { display: grid; gap: 4px; margin-top: 10px; }
+.stored-file { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 0; }
+.stored-text { flex: 1; min-width: 0; }
+.stored-name { font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.file-badge-icon { border: 0; cursor: pointer; }
+/* Connect an account from the chat (tools.js) */
+.connect-card { margin-top: 12px; max-width: 560px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.connect-card > p { margin: 0; padding: 14px; font-size: var(--fs-sm); }
+.connect-option { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.connect-option .help-text-group { flex: 1; min-width: 0; }
+.connect-card .connect-option ~ .connect-option { border-top: 1px solid var(--border); }
+.form-error { margin: 8px 0 0; color: var(--danger); }
+.form-error:empty { display: none; }
+/* A picture or video in large (viewer.js) */
+.media-viewer { position: fixed; inset: 0; z-index: 400; display: none; flex-direction: column; background: rgba(0, 0, 0, 0.92); color: #fff; }
+.media-viewer.active { display: flex; }
+.viewer-bar { display: flex; align-items: center; gap: 4px; padding: 8px 12px; }
+.viewer-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
+.viewer-bar button, .viewer-bar a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; height: 44px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.viewer-bar button:hover, .viewer-bar a:hover { background: rgba(255, 255, 255, 0.14); }
+.viewer-bar button:disabled { opacity: 0.4; cursor: default; }
+.viewer-stage { flex: 1; min-height: 0; display: flex; overflow: auto; padding: 0 12px 12px; }
+.viewer-stage > * { flex-shrink: 0; margin: auto; max-width: 100%; max-height: 100%; }
+.viewer-stage audio { width: min(480px, 100%); }
+.viewer-stage img { cursor: zoom-in; }
+.viewer-stage.zoomed img { max-width: none; max-height: none; cursor: grab; }
+.storage-card { margin-top: 12px; padding: 16px; max-width: 480px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.storage-card p { margin: 6px 0 12px; color: var(--text-muted); font-size: var(--fs-sm); }
+.storage-card-title { font-weight: 600; }
+.storage-card .panel-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .file-badge-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 
 /* Actions under a message */

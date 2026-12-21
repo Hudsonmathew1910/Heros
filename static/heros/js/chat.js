@@ -967,7 +967,7 @@ async function sendMessage() {
   const inp = $('chatInput'); if (!inp) return;
   const text = inp.value.trim();
   if (!text && attachedFiles.length === 0) return;
-  if (attachedFiles.some(f => !f.dataUrl)) { showNotification('Your file is still loading. Try again in a moment.', 'info'); return; }
+  if (attachedFiles.some(f => !f.dataUrl && !f.id)) { showNotification('Your file is still loading. Try again in a moment.', 'info'); return; }
 
   const files = [...attachedFiles];
   inp.value = ''; inp.style.height = 'auto'; attachedFiles = [];
@@ -982,7 +982,8 @@ function _fileToSend(f) {
 
 /* The chat so far, without the message being sent now */
 function _historyToSend() {
-  return messages.slice(0, -1).map(m => ({ role: m.role, content: m.content, mode: m.mode, files: (m.files || []).map(_fileToSend) }));
+  return messages.slice(0, -1).map(m => ({ role: m.role, content: m.content, mode: m.mode,
+    files: (m.files || []).filter(f => f.id || (m.role === 'user' && !m.failed)).map(_fileToSend) }));
 }
 
 /* The reply came back: the files of its message are now stored with the chat */
@@ -991,24 +992,36 @@ function _filesSaved(msg, saved) {
   const row = [...$$('#messages .user-row')].pop();
   msg.files = msg.files.map((f, i) => saved[i]?.id ? { ...f, ...saved[i] } : f);
   if (messages.includes(msg) && row) row.querySelector('.msg-files')?.replaceWith(_filesRow(msg.files));
-  const lost = saved.filter(f => !f.id).map(f => f.name);
-  if (lost.length) showNotification(`${lost.join(', ')}: too big to keep with the chat (10 MB at most). It is gone when you reload the page.`, 'info', null, 7000);
+  const lost = saved.filter(f => !f.id && f.why !== 'choice');
+  if (lost.length) showNotification(`${lost.map(f => f.name).join(', ')}: ${lost[0].why === 'full' ? 'not stored, because your storage is full (Settings > File manager)' : 'too big to keep with the chat (10 MB at most)'}. It is gone when you reload the page.`, 'info', null, 7000);
 }
 
 function _filesRow(files) {
   const box = document.createElement('div');
   box.className = 'msg-files';
   box.innerHTML = files.map(f => {
-    if (f.type?.startsWith('image/') && f.dataUrl) return `<img class="img-preview" src="${f.dataUrl}" alt="${escHtml(f.name)}"/>`;
+    const src = f.dataUrl || (f.id && f.available ? `/api/files/${f.id}` : '');
+    const mark = f.id ? `data-file="${escHtml(f.id)}"` : '';
+    if (f.type === 'video/mp4' && src) return `<div class="msg-video" ${mark}><video controls playsinline preload="metadata" src="${escHtml(src)}" aria-label="${escHtml(f.name)}"></video>
+        <button type="button" data-view="${escHtml(f.name)}" title="Open" aria-label="Open ${escHtml(f.name)}"><i class="fa-solid fa-expand"></i></button></div>`;
+    if (f.type?.startsWith('audio/') && src) {
+      // Several at once, such as the tracks of a song: say which is which
+      const part = files.filter(x => x.type?.startsWith('audio/')).length > 1 ? `<span class="msg-audio-name">${escHtml(f.name.replace(/^heros-/, '').replace(/-[a-z0-9]{6}\.\w+$|\.\w+$/, '').replace(/-/g, ' '))}</span>` : '';
+      return `<div class="msg-audio" ${mark}>${part}<audio controls preload="metadata" src="${escHtml(src)}" aria-label="${escHtml(f.name)}"></audio>
+        <a href="${escHtml(src)}" download="${escHtml(f.name)}" title="Download ${escHtml(f.name)}" aria-label="Download ${escHtml(f.name)}"><i class="fa-solid fa-download"></i></a></div>`;
+    }
+    if (f.type?.startsWith('image/') && src) {
+      return `<button type="button" class="img-link" ${mark} data-view="${escHtml(f.name)}" title="Open ${escHtml(f.name)}"><img class="img-preview" src="${escHtml(src)}" alt="${escHtml(f.name)}"/></button>`;
+    }
     const inside = `<span class="file-badge-icon"><i class="fa-regular fa-file-lines"></i></span><span class="file-badge-name">${escHtml(f.name)}</span>`;
-    if (f.id && f.available) return `<a class="file-badge" href="/api/files/${f.id}" download title="Download ${escHtml(f.name)}">${inside}</a>`;
-    return f.id ? `<div class="file-badge gone" title="No longer stored, to make room for newer files">${inside}</div>` : `<div class="file-badge">${inside}</div>`;
+    if (f.id && f.available) return `<a class="file-badge" ${mark} href="/api/files/${f.id}" download title="Download ${escHtml(f.name)}">${inside}</a>`;
+    return f.id ? `<div class="file-badge gone" title="${escHtml(f.name)} is no longer stored"><span class="file-badge-icon"><i class="fa-regular fa-trash-can"></i></span><span class="file-badge-name">File deleted</span></div>` : `<div class="file-badge">${inside}</div>`;
   }).join('');
   return box;
 }
 
 /* Show a message and get the reply. `editId` is the id of the saved message this one replaces. */
-async function _dispatchMessage(text, files, editId = null) {
+async function _dispatchMessage(text, files, editId = null, saveFiles = true) {
   activateChatBg();
 
   let taskType = activeMode;
@@ -1075,6 +1088,7 @@ async function _dispatchMessage(text, files, editId = null) {
         has_files:        userMsg.files.length > 0,
         file_count:       userMsg.files.length,
         files:            userMsg.files.map(_fileToSend),
+        save_files:       saveFiles,        // the server then says when there is no room (storage.js)
         is_developer:     isDeveloperMode,
         dev_provider:     isDeveloperMode ? devConfig.provider : '',
         dev_model_name:   isDeveloperMode ? devConfig.model : '',
@@ -1113,7 +1127,10 @@ async function _dispatchMessage(text, files, editId = null) {
         dev_model: data.dev_model,
         time_taken: data.time_taken,
         web_evidence: data.web_evidence,
-        steps: data.steps
+        steps: data.steps,
+        files: data.pictures || [],
+        storage_full: data.storage_full,
+        connect: data.connect
       };
       messages.push(aiMsg);
       live.end(aiMsg);
@@ -1130,12 +1147,14 @@ async function _dispatchMessage(text, files, editId = null) {
         loadChatHistory();
       }
     } else {
+      userMsg.failed = true;            // its files are not sent again with every later message
       live.end();
       if (code === 401) {
         showNotification('Session expired. Please login again', 'error');
         _resetToLoggedOut();
       } else {
-        renderMessage({ role: 'assistant', content: `Error: ${data.message || 'Something went wrong'}` });
+        renderMessage(data.storage_full ? { role: 'assistant', content: data.message, storage_full: data.storage_full }
+          : { role: 'assistant', content: `Error: ${data.message || 'Something went wrong'}` });
       }
     }
   } catch (err) {
@@ -1287,14 +1306,14 @@ function startEditMessage(btn) {
 }
 
 /* Replace the last message and its reply with a new try. False when `msg` is no longer the last message. */
-function _resendLastMessage(msg, text) {
+function _resendLastMessage(msg, text, saveFiles = true) {
   const at = messages.indexOf(msg);
   if (isLoading || voiceActive || at === -1 || messages.slice(at + 1).some(m => m.role === 'user')) return false;
   const row = [...$$('#messages .user-row')].pop();
   messages.length = at;                                   // the old message and reply leave the history
   while (row.nextSibling) row.nextSibling.remove();
   row.remove();
-  _dispatchMessage(text, msg.files || [], msg.id || null);
+  _dispatchMessage(text, msg.files || [], msg.id || null, saveFiles);
   return true;
 }
 
@@ -1424,6 +1443,8 @@ function renderMessage(msg, scroll = true) {
     }
   }
 
+  if (msg.storage_full) row.querySelector('.bubble').after(storageCard(msg.storage_full));
+  if (msg.connect?.length) row.querySelector('.bubble').after(connectCard(msg.connect));
   if (!isUser && msg.steps?.length) container.appendChild(stepsRow(msg.steps, true));
   container.appendChild(row);
 
@@ -1872,6 +1893,7 @@ function switchSettingsNav(name) {
   $('spanel-' + name)?.classList.add('active');
   if (name === 'tools') renderToolsPanel();
   if (name === 'memory') renderMemoryPanel();
+  if (name === 'storage') renderStoragePanel();
   if (name === 'apikeys') {
     updateApiKeysPlaceholders();
   }
@@ -2095,21 +2117,54 @@ function toggleSendBtn() {
   $('inputBox')?.classList.toggle('has-content', hasContent);
 }
 
+const MAX_ATTACHED = 14 * 1024 * 1024;      // the server takes 20 MB, and sending makes a file a third bigger
+const MAX_PICTURE_SIDE = 2000;
+
+/* A phone photo has far more pixels than an AI looks at. Gives a smaller copy, or the file itself when it is fine. */
+async function _shrinkPicture(file) {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return file;
+  try {
+    const picture = await createImageBitmap(file);
+    const scale = Math.min(1, MAX_PICTURE_SIDE / Math.max(picture.width, picture.height));
+    if (scale === 1 && file.size < 1024 * 1024) return file;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(picture.width * scale); canvas.height = Math.round(picture.height * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(picture, 0, 0, canvas.width, canvas.height);
+    const small = await new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.88));
+    return small && small.size < file.size ? small : file;
+  } catch (e) {
+    return file;                              // the browser cannot open it: the server says what is wrong
+  }
+}
+
 function handleFiles(files) {
   if (!files?.length) return;
   if (requireLogin('File upload')) return;
   Array.from(files).forEach(file => {
     if (attachedFiles.length >= 5) { showNotification('Maximum 5 files allowed', 'warning'); return; }
     const item = { name: file.name, type: file.type, size: file.size, dataUrl: null };
-    const reader = new FileReader();
-    reader.onload = (e) => { 
-      item.dataUrl = e.target.result; 
-      renderChip(item); 
-      // trigger toggleSendBtn after file is loaded
-      toggleSendBtn();
-    };
-    reader.readAsDataURL(file);
     attachedFiles.push(item);
+    _shrinkPicture(file).then(small => {
+      if (small !== file) { item.name = file.name.replace(/\.\w+$/, '') + '.jpg'; item.type = 'image/jpeg'; }
+      item.size = small.size;
+      const total = attachedFiles.reduce((sum, f) => sum + f.size, 0);
+      if (total > MAX_ATTACHED) {
+        attachedFiles = attachedFiles.filter(f => f !== item);
+        toggleSendBtn();
+        showNotification(`${file.name}: too big. All files of a message together can have 14 MB.`, 'error', null, 7000);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        item.dataUrl = e.target.result;
+        renderChip(item);
+        // trigger toggleSendBtn after file is loaded
+        toggleSendBtn();
+      };
+      reader.readAsDataURL(small);
+    });
   });
   const fileInput = $('fileInput'); if (fileInput) fileInput.value = '';
 }
@@ -2117,8 +2172,8 @@ function handleFiles(files) {
 function renderChip(item) {
   const row = $('attachPreviewRow'); if (!row) return;
   const chip = document.createElement('div');
-  chip.className = 'attach-chip'; chip.dataset.name = item.name;
-  const icon = item.type.startsWith('image/') ? 'fa-image' : 'fa-file';
+  chip.className = 'attach-chip'; chip.dataset.name = item.name; chip.dataset.id = item.id || '';
+  const icon = { image: 'fa-image', audio: 'fa-file-audio', video: 'fa-file-video' }[item.type.split('/')[0]] || 'fa-file';
   chip.innerHTML = `<i class="fa-regular ${icon}" style="font-size:0.75rem;flex-shrink:0;"></i>
     <span>${escHtml(item.name)}</span>
     <i class="fa-solid fa-xmark rm-chip" ></i>`;
@@ -2789,7 +2844,7 @@ async function fetchTTSBuffer(text) {
     const res = await fetch('/api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: text })
+      body: JSON.stringify({ text: text, live: true })
     });
     if (!res.ok) return null;
     const arrayBuffer = await res.arrayBuffer();

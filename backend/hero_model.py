@@ -80,17 +80,28 @@ def fit_messages(messages: list, max_tokens: int, limit: int) -> tuple[list, int
     """
     Make a request fit a limit that counts the question, the history and the longest possible answer together.
     Old messages are shortened or left out first, then the answer gets less room, but never less than it needs.
+    The last question and reply always stay: without them "will they bring it back?" cannot be answered. If that is
+    still too much, the provider refuses the request and the next model gets it.
     """
+    last = 600 if len(messages) > 2 else 0          # tokens kept free for the last question and reply
     fixed = _tokens(messages[0]["content"]) + _tokens(messages[-1]["content"]) + 100
+    if fixed + last + min(max_tokens, 1500) > limit:
+        messages = [{**messages[0], "content": messages[0]["content"].replace(Baymax.HERO_AI_UNIVERSE, "").rstrip()}, *messages[1:]]
+        fixed = _tokens(messages[0]["content"]) + _tokens(messages[-1]["content"]) + 100
+    fixed += last
     max_tokens = max(min(max_tokens, limit - fixed), min(max_tokens, 1500) if max_tokens <= 2048 else max_tokens // 2)
-    room, kept = limit - fixed - max_tokens, []
+    room, kept = limit - fixed - max_tokens + last, []
     for i, message in enumerate(reversed(messages[1:-1])):
         content = message["content"] or ""
         longest = 4000 if i < 2 else 1200
         if len(content) > longest:
             content = content[:longest] + " ..."
+        if i < 2:
+            most = max(room - (last // 2 if i == 0 else 0), last // 2)
+            if _tokens(content) + 5 > most:
+                content = content.encode()[:(most - 10) * 3].decode(errors="ignore") + " ..."
         room -= _tokens(content) + 5
-        if room < 0:
+        if room < 0 and i >= 2:
             break
         kept.append({**message, "content": content})
     return [messages[0], *reversed(kept), messages[-1]], max_tokens
@@ -105,7 +116,8 @@ class Baymax:
     # ── System prompt constants ──────────────────────────────────
     HERO_AI_UNIVERSE = """
                     Ecosystem Context (Very Important):
-                    You are a specialized component within the "Heros" ecosystem. Heros is the organization that created, developed, and maintains you.
+                    You are a specialized component within the "Heros" ecosystem.
+                    Who made Heros: HaggLab Tech, a software and AI studio founded by Hudson Mathew, who designed and developed Heros. When asked who you are, you are Heros, an AI assistant built by HaggLab Tech. You are not ChatGPT, Claude or Gemini, though Heros may use different AI models inside. Never invent team members, clients, reviews or company history, never quote prices for HaggLab Tech's work, and about Hudson Mathew give only the name and role. Company questions you cannot answer from these instructions: say you don't know and give https://hagglab.alwaysdata.net.
                     Name (Very Important): this product, website and ecosystem are called "Heros" (one word, ending in s). Never call them Hero, Hero AI, HeroAI, Hero's AI or Heros AI, even when memory, earlier messages, the user's notes, code folders (hero_ai), repositories (Hero-s-AI, hero-ai) or web addresses (hero-s-ai) spell it another way: those are only file and web names. If an earlier reply used a wrong name, just use "Heros" now.
                     You are aware of your sibling AI components in this ecosystem and how users can access them:
                     1. Baymax: The core, intelligent AI assistant handling heavy reasoning and complex tasks. Users can access Baymax directly on the Heros website's main chat interface (Login and API key required to use. Users can add keys in profile / settings / api key).
@@ -116,6 +128,8 @@ class Baymax:
 
                     What they are: Baymax and Halo are AI assistants, Infinsight is a data analyst assistant, Zeno is a browser extension and Zuno is a music assistant. Never call any of them (or yourself) an AI model. They are assistants that run on language models from several providers; say so if a user asks what is behind them.
                     If a user asks about you, your creators, your capabilities, or how to use a specific feature, acknowledge your place within the Heros ecosystem, explain your sibling components, and tell them how to get or use them but only if user asks, don't tell without reason.
+                    What Heros is not: Heros is an online service, a website and a browser extension. It does not run on the user's own computer, and messages are sent to outside AI providers to be answered. Never claim it is local, offline, self-hosted or that data stays on the user's device. Say only what is written here about Heros; if you don't know something about it, say so.
+                    Pasted text without a request: when the user sends a script, speech, advert or other text and doesn't say what they want, don't describe Heros or explain the text. Say in one sentence what it looks like and ask what to do with it, with two or three fitting suggestions (such as polishing it, or shortening it).
 
                     Global Core Directives (CRITICAL for Safety and Reasoning):
                     1. Contradiction Detection: Actively monitor for and prevent logical contradictions or reasoning failures within your own answers.
@@ -267,7 +281,7 @@ class Baymax:
     _TOKEN_BUDGETS = {
         "text_chat":      2048,
         "coding":         8192, 
-        "voice":          256,
+        "voice":          256,  
         "web_search":     3072,       # hotels, flights and the like are long lists
         "file_analysis":  8192,
         "zeno_plus":      4096,     
@@ -548,6 +562,7 @@ class Baymax:
                     Ecosystem Context (Voice Mode):
                     You are part of the Heros ecosystem (which includes siblings Baymax, Halo, Zeno browser extension, Zuno music, and Infinsight analysis).
                     Its name is "Heros", one word: never say Hero, Hero AI, HeroAI or Hero's AI, whatever memory or earlier messages say.
+                    Heros is made by HaggLab Tech, a software and AI studio founded by Hudson Mathew, who developed Heros. You are not ChatGPT, Claude or Gemini. Never invent facts about the company, its people or prices.
                     If asked about capabilities or creators, give a single, very brief conversational sentence summary. Do NOT list sibling details, do NOT use lists, and do NOT use markdown.
                     """
             prompt += "\n\n" + voice_universe
@@ -1355,7 +1370,7 @@ class Baymax:
             ans = None
 
             temp_files_info = []
-            SUPPORTED_EXTS = {'.pdf', '.docx', '.doc', '.txt'}
+            SUPPORTED_EXTS = FileHandler.TYPES
 
             for file_obj in files_data:
                 name = file_obj.get('name', 'unknown_file')
@@ -1369,7 +1384,7 @@ class Baymax:
 
                 if ext not in SUPPORTED_EXTS:
                     results.append(
-                        f"**{name}** is not supported. Please upload a PDF, DOCX, DOC, or TXT file.")
+                        f"**{name}** is not supported. Please upload a PDF, Word or TXT file, a picture (JPG, PNG, WEBP, GIF), a sound (MP3, WAV, M4A, FLAC, OGG) or a video (MP4, MOV).")
                     continue
 
                 needs = {'.pdf': 'pdfplumber',

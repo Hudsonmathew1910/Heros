@@ -89,6 +89,7 @@ class ChatFile(models.Model):
     data = models.BinaryField(null=True)                    # compressed and encrypted; empty when the user's space ran out
     stored = models.PositiveIntegerField(default=0)         # how many bytes `data` takes
     text = EncryptedTextField(null=True)                    # what the AI reads in later messages; None = not read yet
+    made = models.BooleanField(default=False)               # a picture that Heros made: it belongs to the reply
     created_at = models.DateTimeField(auto_now_add=True)
 
 # What Heros remembers about a user (see memory.py)
@@ -102,6 +103,22 @@ class UserMemory(models.Model):
     vector = EncryptedTextField(blank=True, default='')
     embedded_with = models.CharField(max_length=100, blank=True, default='')    # the model that made the vector
     updated_at = models.DateTimeField(default=timezone.now)
+
+# What Heros knows about HaggLab, the company behind it (see company.py). There is only one: a new upload replaces it.
+class CompanyKnowledge(models.Model):
+    name = models.CharField(max_length=200)
+    text = models.TextField()
+    parts = models.JSONField(default=list)                  # [{"title", "text"}], cut at the headings
+    vectors = models.JSONField(default=list)                # one for each part, or none: then the search goes by words
+    embedded_with = models.CharField(max_length=100, blank=True, default='')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "company knowledge"
+
+    def __str__(self):
+        return self.name
+
 
 # Skills a user added (the ones that come with Heros are files, see skill_files.py)
 class UserSkill(models.Model):

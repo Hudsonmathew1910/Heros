@@ -166,6 +166,9 @@ class McpClient:
         if code in (401, 403):
             response.close()
             raise McpAuthError("The server asks for a token, or refused the one you gave.")
+        if code == 429:
+            response.close()
+            raise McpError("It has reached its limit of requests. Please try again in a few minutes.")
         if not 200 <= code < 300:
             response.close()
             hint = "It moved to another address." if 300 <= code < 400 else (

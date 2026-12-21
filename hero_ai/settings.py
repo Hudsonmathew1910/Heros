@@ -412,6 +412,7 @@ JAZZMIN_SETTINGS = {
         "auth.group": "fas fa-users",
         "backend.User": "fas fa-user-circle",
         "backend.DeveloperApiKey": "fas fa-key",
+        "backend.CompanyKnowledge": "fas fa-book",
         "backend.ApiUsageTracking": "fas fa-chart-line",
         "backend.ProjectSession": "fas fa-folder-open",
         "backend.SessionMessage": "fas fa-comments",

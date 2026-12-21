@@ -3,11 +3,16 @@ import re
 import time
 import traceback
 
-from backend import trace
+from backend import media_router, trace
 
 
 class FileHandler:
-    """Routes text-based file types (pdf, docx, txt) through extraction and AI processing."""
+    """Turns files into text (a picture into a description of it) and lets the AI answer about them."""
+
+    TYPES = {".pdf": "pdf", ".doc": "docx", ".docx": "docx", ".txt": "txt",
+             ".jpg": "picture", ".jpeg": "picture", ".png": "picture", ".webp": "picture", ".gif": "picture",
+             ".mp4": "recording", ".mov": "recording", ".mp3": "recording", ".wav": "recording", ".m4a": "recording",
+             ".flac": "recording", ".ogg": "recording"}
 
     def __init__(self, ai_model=None):
         """Initialize with an optional Baymax AI model instance."""
@@ -17,6 +22,7 @@ class FileHandler:
         """Process multiple files in a single LLM request. files_info is a list of (file_path, file_name)."""
         combined_text = []
         readable = 0
+        only_pictures = True
         trace.step("READING FILES", Files=len(files_info))
         try:
             for file_path, file_name in files_info:
@@ -30,7 +36,11 @@ class FileHandler:
                     continue
 
                 started = time.monotonic()
-                raw_text = self._extract_text(file_path, file_type)
+                try:
+                    raw_text = self._extract_text(file_path, file_type)
+                except media_router.MediaError as e:
+                    combined_text.append(f"**{file_name}**: {e}")
+                    continue
                 trace.line(f"{file_type.upper()} | {trace.private(file_name)} | {len(raw_text or ''):,} characters read | "
                            f"{time.monotonic() - started:.2f}s")
                 if not raw_text or not raw_text.strip():
@@ -39,6 +49,11 @@ class FileHandler:
 
                 cleaned_text = self._clean_text(raw_text)
                 readable += 1
+                if file_type in ("picture", "recording"):
+                    cleaned_text = (f"(A {file_type}. This is what is in it. Talk about the {file_type} itself, not about a description "
+                                    f"or a document.)\n{cleaned_text}")
+                else:
+                    only_pictures = False
                 combined_text.append(f"--- DOCUMENT: {file_name} ---\n{cleaned_text}\n--- END OF {file_name} ---")
 
             if not readable:
@@ -51,7 +66,7 @@ class FileHandler:
             nlp_result = preprocess(user_query, source="file_handle")
             intent = nlp_result.get("intent", "file_analysis")
 
-            return self._route_to_model(final_text, user_query, intent)
+            return self._route_to_model(final_text, user_query, intent, only_pictures)
 
         except Exception as e:
             traceback.print_exc()
@@ -86,13 +101,7 @@ class FileHandler:
     def _get_file_type(self, file_path: str) -> str:
         """Detect file type based on extension; returns None for unsupported types."""
         ext = os.path.splitext(file_path)[1].lower()
-        supported = {
-            ".pdf":  "pdf",
-            ".doc":  "docx",
-            ".docx": "docx",
-            ".txt":  "txt",
-        }
-        return supported.get(ext, None)
+        return self.TYPES.get(ext)
 
     def _extract_text(self, file_path: str, file_type: str) -> str:
         """Route to the appropriate extractor based on file type."""
@@ -102,7 +111,16 @@ class FileHandler:
             return self._read_docx(file_path)
         elif file_type == "txt":
             return self._read_txt(file_path)
+        elif file_type in ("picture", "recording"):
+            return self._read_picture(file_path)
         return ""
+
+    def _read_picture(self, file_path: str) -> str:
+        """What a picture shows, or what happens in a video or sound. Raises MediaError with a message for the user."""
+        with open(file_path, "rb") as f:
+            data = f.read()
+        gemini_keys, tools = getattr(self.ai_model, "gemini_keys", ()), getattr(self.ai_model, "tools", None)
+        return tools.look_at(data, gemini_keys) if tools else media_router.see(data, gemini_keys=gemini_keys)
 
     def _read_pdf(self, file_path: str) -> str:
         """Extract text from a PDF using pdfplumber."""
@@ -167,7 +185,7 @@ class FileHandler:
         cleaned = re.sub(r'\n{3,}', '\n\n', cleaned)
         return cleaned.strip('\n').rstrip()
 
-    def _route_to_model(self, file_content: str, user_query: str, intent: str) -> str:
+    def _route_to_model(self, file_content: str, user_query: str, intent: str, only_pictures: bool = False) -> str:
         """Format the extracted content and send it to the AI model for analysis."""
         if not self.ai_model:
             return "Error: No AI model provided to process the extracted text."
@@ -183,10 +201,13 @@ class FileHandler:
             f"- Focus on user question\n"
             f"- Keep response structured\n"
             f"- Avoid unnecessary long explanation\n"
-            f"- Do NOT stop early\n"
-            f"- Cover ALL sections of the document(s)\n"
-            f"- Continue until full analysis is done\n"
         )
+        if not only_pictures:           # a question about a photo wants an answer, not a report
+            combined_prompt += (
+                "- Do NOT stop early\n"
+                "- Cover ALL sections of the document(s)\n"
+                "- Continue until full analysis is done\n"
+            )
 
         if hasattr(self.ai_model, "handle_text"):
             return self.ai_model._with_fallback(

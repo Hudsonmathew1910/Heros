@@ -132,7 +132,8 @@ class ViewTests(TestCase):
         self.assertEqual(decrypt_api_key(platform.gemini_key), "new-gemini")
 
     def test_speech_falls_back_to_google(self):
-        with patch("backend.views._edge_tts", side_effect=Exception("403")), patch("gtts.gTTS") as gtts:
+        with patch("backend.media_router._edge", side_effect=Exception("403")), patch("gtts.gTTS") as gtts, \
+                patch("backend.llm_registry.media_models", return_value=[("edge", ""), ("google", "")]):
             gtts.return_value.write_to_fp.side_effect = lambda fp: fp.write(b"mp3")
             r = self.post("/api/tts", {"text": "hello"})
         self.assertEqual((r.status_code, r["Content-Type"], r.content), (200, "audio/mpeg", b"mp3"))

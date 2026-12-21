@@ -150,7 +150,10 @@ class ToolboxTests(SimpleTestCase):
         def down(text, token): raise requests.ConnectionError
         with patch(SEARCH) as search, connector("notion", down):
             self.assertIn("did not answer", Toolbox(connectors=True, tokens={"notion": "t"}).run(["@notion salary"]))
-            self.assertIn("not connected", Toolbox(connectors=True, forced=["github"]).run(["@github my repos"]))
+            tools = Toolbox(connectors=True, forced=["github"])
+            tools.run(["@github my repos"])
+            self.assertIn("not connected", tools._refused[0])
+            self.assertEqual(tools.connect[0]["id"], "github")
         search.assert_not_called()
 
     def test_private_results_are_not_shared(self):

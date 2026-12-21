@@ -16,6 +16,7 @@ Changes from original:
   • All existing endpoints and signatures are preserved
 """
 
+import base64
 import logging
 import io
 import json
@@ -44,13 +45,14 @@ from django.db import connections, close_old_connections
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.utils.crypto import constant_time_compare
+from django.utils.crypto import get_random_string
 from django_ratelimit.core import is_ratelimited
 from .accounts import bind, cookie_user, find_user
 from .models import User, Api, Chat, Setting, ChatSession, ExternalProviderKeys, UserMcpServer, UserSkill
 from .encryption import encrypt_api_key, decrypt_api_key
 from .hero_model import Baymax
 from .Nlp import preprocess, resolve_mode
-from . import chat_files, make_files, memory, skill_files, trace
+from . import chat_files, company, elevenlabs, make_files, media_router, memory, skill_files, trace
 from .connectors import CONNECTORS
 from .mcp_servers import PRESETS, McpServer
 from .toolbox import Toolbox, split_mentions
@@ -187,20 +189,20 @@ get_memories = db_thread_task(memory.load)
 
 @db_thread_task
 def get_user_tools(user):
-    """(skills by name, the user's connector tokens by connector id, the MCP servers that are on)"""
+    """(skills by name, the user's connector tokens by connector id, the MCP servers that are on, the ones that are off)"""
     skills = dict(skill_files.built_in())
     if not user:
-        return skills, {}, []
+        return skills, {}, [], []
     for s in UserSkill.objects.filter(user=user):
         skills[s.name] = skill_files.Skill(s.name, s.description, s.instructions, auto=s.auto)
     ids = {c.key_name: c.id for c in CONNECTORS.values() if c.account}
     tokens = {ids[a.model_name]: decrypt_api_key(a.api_key_encrypted)
               for a in Api.objects.filter(user=user, model_name__in=ids)}
     saved = {s.handle: s for s in UserMcpServer.objects.filter(user=user)}
-    servers = [p for p in PRESETS.values() if (saved[p.id].enabled if p.id in saved else p.default_on)]
-    servers += [McpServer(s.handle, s.name, s.description, s.url, custom=True, allow_all=s.allow_all, token=s.token or "")
-                for s in saved.values() if s.enabled and s.url and s.handle not in PRESETS]
-    return skills, tokens, servers
+    servers = [(p, saved[p.id].enabled if p.id in saved else p.default_on) for p in PRESETS.values()]
+    servers += [(McpServer(s.handle, s.name, s.description, s.url, custom=True, allow_all=s.allow_all, token=s.token or ""), s.enabled)
+                for s in saved.values() if s.url and s.handle not in PRESETS]
+    return skills, tokens, [s for s, on in servers if on], [s for s, on in servers if not on]
 
 
 def _history_key(user, session_id) -> str:
@@ -266,8 +268,72 @@ def _get_or_create_session(user, session_id_str, message):
     return ChatSession.objects.create(user=user, title=_auto_title(message)), True
 
 
+# About how big what Heros makes gets, to know before it is made (and paid) that it can be kept
+_PICTURE_BYTES, _VIDEO_BYTES, _VIDEO_SECOND, _SPOKEN_LETTER, _SOUND_BYTES = 400_000, 1_500_000, 1_100_000, 4_000, 400_000
+
+
 @db_thread_task
-def _save_chat_async(user, session, mode, model, message, reply, intent=None, message_id=None, steps=None, files=()):
+def _made_space(user, replacing):
+    return chat_files.taken_by_others(user, True, replacing)
+
+
+def _room_for(request, replacing):
+    """
+    A check that there is room for something of about `size` bytes. When not, the page shows the card to delete files.
+    The space is looked up next to the reply: nobody waits for it, and the threads of the tools need no database.
+    """
+    space = _db_executor.submit(_made_space, request.user_obj, replacing)
+
+    def check(size):
+        problem = chat_files.full(space.result(), True, size)
+        if problem:
+            request.storage_full = problem
+            raise media_router.MediaError(
+                "Your storage for things that Heros makes is full. Delete some files in the card below, then press Try again.")
+    return check
+
+
+def _made_name(word, mime) -> str:
+    """'heros-fox-x7k2pq.jpg'"""
+    ending = {"video/mp4": "mp4", "audio/wav": "wav", "audio/mpeg": "mp3", "image/png": "png", "image/webp": "webp",
+              "audio/flac": "flac", "audio/ogg": "ogg", "audio/mp4": "m4a", "video/quicktime": "mov"}.get(mime, "jpg")
+    return f"heros-{word or 'file'}-{get_random_string(6, 'abcdefghijklmnopqrstuvwxyz0123456789')}.{ending}"
+
+
+@db_thread_task
+def _recordings(*args):
+    return chat_files.recordings(*args)
+
+
+def _maker(room, keys, recordings=list):
+    """
+    Makes pictures, videos and sounds with the accounts the user connected (`keys`), when there is room to keep them.
+    `recordings()` gives the sounds and videos of the chat, for the tools of ElevenLabs that work on one.
+    """
+    def studio(kind, text, sound, seconds, name, asked):
+        if kind in elevenlabs.KINDS:
+            media_router.check_connected(kind, keys, "elevenlabs")
+        else:
+            media_router.check(kind, text, keys, "elevenlabs")
+        files = recordings() if kind in elevenlabs.NEEDS_RECORDING else []
+        elevenlabs.check(kind, text, name, asked, files)
+        if kind not in elevenlabs.WRITTEN:
+            room(16_000 * elevenlabs.music_seconds(text, asked) if kind == "music" else _VIDEO_SECOND * seconds if kind == "video"
+                 else max([_PICTURE_BYTES, *(len(f["data"]) for f in files[:1])]))
+        return elevenlabs.make(kind, text, keys, name, asked, files, sound, seconds)
+
+    def make(kind, text, only="", sound=False, seconds=5, name="", asked=""):
+        if kind in elevenlabs.KINDS or only == "elevenlabs" and (name or kind in ("image", "video")):
+            return studio(kind, text, sound, seconds, name, asked)
+        media_router.check(kind, text, keys, only)
+        room({"image": _PICTURE_BYTES, "photo": _PICTURE_BYTES, "footage": media_router.MAX_FOOTAGE, "sound": _SOUND_BYTES, "voice": _SPOKEN_LETTER * len(text),
+              "video": _VIDEO_SECOND * min(seconds, media_router.MAX_SECONDS) if sound or seconds > 5 else _VIDEO_BYTES}[kind])
+        return media_router.make(kind, text, keys, only, sound, seconds)
+    return make
+
+
+@db_thread_task
+def _save_chat_async(user, session, mode, model, message, reply, intent=None, message_id=None, steps=None, files=(), pictures=(), save_files=True):
     """
     Persist a chat turn to the database. Returns its uploaded files for the page (see chat_files.keep).
 
@@ -298,8 +364,9 @@ def _save_chat_async(user, session, mode, model, message, reply, intent=None, me
             Chat.objects.create(history_id=message_id, user=user, session=session, **turn)
         session.updated_at = timezone.now()
         session.save(update_fields=['updated_at'])
-        if files or old:
-            return chat_files.keep(user, message_id, files)
+        saved = chat_files.keep(user, message_id, files, save_files) if files or old else []
+        chat_files.keep_pictures(user, message_id, pictures)
+        return saved
     except Exception as e:
         logger.error("[BG SAVE ERROR] %s", e, exc_info=True)
     return []
@@ -453,6 +520,11 @@ def landing(request):
     """Public landing / marketing page."""
     is_authenticated = cookie_user(request) is not None
     return render(request, 'landing.html', {'is_authenticated': is_authenticated})
+
+
+def hagglab(request):
+    """The company behind Heros. The page is made from the company file (see company.py)."""
+    return render(request, 'hagglab.html', {'lab': company.page()})
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
@@ -908,6 +980,14 @@ def chat_api(request):
     if not raw_message and not files:
         return JsonResponse({"status": "fail", "message": "Message required"}, status=400)
         
+    # The page can show the card to delete files. The others (voice chat, Zeno) just do not keep what has no room
+    save_files = d.get('save_files')
+    if save_files is True and files and not (temporary_chat or is_developer):
+        no_room = chat_files.uploads_full(request.user_obj, files, edit_id)
+        if no_room:
+            return JsonResponse({"status": "fail", "message": "There is not enough room in your upload storage, so this message was not sent.",
+                                 "storage_full": no_room}, status=409)
+
     if not raw_message and files:
         raw_message = "Read and wait for user Query about the file"
 
@@ -1044,20 +1124,20 @@ def chat_api(request):
 
                 gemini_key, openrouter_key, groq_key = f_keys.result()
                 user_settings                        = f_sett.result()
-                skills, connector_tokens, mcp_servers = f_tool.result()
+                skills, connector_tokens, mcp_servers, mcp_off = f_tool.result()
                 chat_session, is_new_session         = f_sess.result() if f_sess else (None, False)
                 memories                             = f_memo.result() if f_memo else []
         else:
             gemini_key, openrouter_key, groq_key = None, None, None
             user_settings = {}
             chat_session, is_new_session, memories = None, True, []
-            skills, connector_tokens, mcp_servers = get_user_tools(None)
+            skills, connector_tokens, mcp_servers, mcp_off = get_user_tools(None)
 
         # "/skill" and "@connector" work anywhere. `message` stays as typed: it is what gets saved.
         skill_names, request_text = skill_files.split_commands(message, skills)
         skills_left_out = skill_files.left_out(message, skills)
         skill, *more_skills = [skills[name] for name in skill_names] or [None]
-        tool_names = set() if is_guest else {*CONNECTORS, *(s.id for s in mcp_servers)}
+        tool_names = set() if is_guest else {*CONNECTORS, *(s.id for s in (*mcp_servers, *mcp_off))}
         picked, user_text = split_mentions(request_text, tool_names)
         if skill:
             ai_text = skill_files.apply(skill, user_text)
@@ -1075,6 +1155,9 @@ def chat_api(request):
         if not temporary_chat:
             memory_prompt = memory.prompt(
                 memory.pick(request.user_obj, memories, user_text, gemini_key) if use_memory else None)
+        # Only for a question about Heros or HaggLab: what the company file says
+        company_facts = company.prompt(user_text or message, send_history, gemini_key)
+        memory_prompt = "\n\n".join(filter(None, [memory_prompt, company_facts]))
         saved_settings = user_settings
         if not user_settings.get('enable_custom_instructions', True):
             user_settings = {**user_settings, 'user_instruction': None, 'user_about_me': None}
@@ -1097,7 +1180,7 @@ def chat_api(request):
             })
 
         # ── Session history ───────────────────────────────────────────────────
-        history_limit = None      # None = Baymax's normal limit for the task
+        history_limit = None      # messages; None = all that the page sent (temporary chats)
         if temporary_chat:
             # Temporary chats have no persisted history — use whatever the
             # frontend sent in this request (in-memory context only).
@@ -1147,10 +1230,10 @@ def chat_api(request):
             if remember_hist or has_file_ref:
                 # x3 history length multiplier if remember_history enabled or referencing a file
                 turn_limit = int(base_turn_limit * 3)
-                history_limit = turn_limit * 2
             else:
                 # Default x2 base turn limit
                 turn_limit = base_turn_limit
+            history_limit = turn_limit * 2
 
             if send_history or edit_id:
                 max_msgs = turn_limit * 2
@@ -1160,7 +1243,8 @@ def chat_api(request):
 
         plain_history = [{'role': m['role'], 'content': m['content']} for m in chat_history]
         if not is_guest:
-            chat_history = chat_files.in_history(request.user_obj, chat_history)
+            chat_history = chat_files.in_history(
+                request.user_obj, chat_history, lambda data: media_router.see(data, "", [gemini_key] if gemini_key else (), connector_tokens))
 
         db_lookup_time = time.time() - t0
         asked_mode = d.get('mode', 'text')
@@ -1326,11 +1410,16 @@ def chat_api(request):
             baymax.stream = getattr(request, 'reply_stream', None)
             # Voice wants a short, quick answer and cannot show files. Zeno's text modes can (its popup shows file cards)
             quick = mode in ('Voice Chat', 'voice_message', 'zeno_voice', 'zeno_shadow') or mode.startswith('voice_')
+            room = (lambda size: None) if temporary_chat or quick else _room_for(request, edit_id)     # these keep nothing
+            has_card = not (quick or mode.startswith('zeno_'))
             baymax.tools = Toolbox(
-                connectors=not is_guest, tokens=connector_tokens, servers=mcp_servers, skills={} if quick else skills,
+                connectors=not is_guest, tokens=connector_tokens, servers=mcp_servers, off=mcp_off, skills={} if quick else skills,
                 skill=skill, forced=picked, user_text=user_text, can_search=not is_guest,
+                make=_maker(room, connector_tokens, lambda: _db_executor.submit(
+                    _recordings, request.user_obj, chat_session, files, send_history).result()) if has_card and not is_guest else None, card=has_card,
                 ask=getattr(baymax, 'quick_ask', None), on_step=baymax.stream.step if baymax.stream else None,
                 **({'rounds': 1} if quick else {}))
+            baymax.tools.history = list(plain_history)
             if use_memory:
                 baymax.tools.known = memory.about(memories, user_text)
                 baymax.tools.user_name = user_settings.get('user_name') or ''
@@ -1366,9 +1455,9 @@ def chat_api(request):
                 'voice_search_code_file': lambda: mt.handle_search_code_file(ai_text, d.get('files', [])),
                 'infinsight':    lambda: __import__('infinsight.Llm', fromlist=['']).generate_analyst_response(ai_text, [], gemini_key, chat_history)[0],
             }
-            reply = handlers.get(mode, lambda: baymax.handle_text(ai_text))()
+            reply = baymax.tools.ask_back(bool(files)) or handlers.get(mode, lambda: baymax.handle_text(ai_text))()
             handler_ok = bool(reply) and not getattr(baymax, 'failed', False)
-            if model in HALO_NAMES and handler_ok and free_halo:
+            if model in HALO_NAMES and handler_ok and free_halo and not baymax.tools.connect:
                 increment_halo_usage(user_key)      # a failed answer does not use up a free message
         except ImportError as e:
             missing = str(e).replace("No module named ", "").strip("'")
@@ -1396,7 +1485,7 @@ def chat_api(request):
         reply = make_files.tidy(reply)
         if handler_ok:
             made = baymax.tools.skill and make_files.skill_makes(baymax.tools.skill.instructions)
-            reply = make_files.rescue(reply, made or baymax.tools.file)
+            reply = "\n\n".join([make_files.rescue(reply, made or baymax.tools.file), *baymax.tools.papers])
             if skills_left_out and not quick:       # a voice reply is read aloud
                 reply += f"\n\n{skills_left_out}"
             
@@ -1410,6 +1499,11 @@ def chat_api(request):
         save_turn = not temporary_chat and not is_aborted and (handler_ok or not edit_id)
         message_id = edit_id or uuid.uuid4()
         saved_files = []
+        pictures = []
+        for p in baymax.tools.pictures:
+            kind = media_router.media_type(p["data"])
+            pictures.append({**p, "id": uuid.uuid4(), "type": kind,
+                             "name": _made_name(p.get("word") or p.get("kind"), kind)})
 
         trace.total(Chat_saved="yes" if save_turn else "no, " + (
             "temporary chat" if temporary_chat else "stopped by the user" if is_aborted else "the edited message keeps its old reply"))
@@ -1444,7 +1538,7 @@ def chat_api(request):
             saving = _db_executor.submit(
                 _save_chat_async,
                 request.user_obj, chat_session, mode, model, message, reply, nlp_intent, message_id, baymax.tools.steps,
-                files,
+                files, pictures, save_files is not False,
             )
             if edit_id or files:
                 # The page needs the ids of the files, or reloads the chat list, where the name may have changed
@@ -1462,8 +1556,16 @@ def chat_api(request):
             # Lets the page edit this message later
             "message_id":  str(message_id) if save_turn else None,
         }
+        if getattr(request, 'storage_full', None):
+            response_data["storage_full"] = request.storage_full
+        elif baymax.tools.connect:
+            response_data["connect"] = baymax.tools.connect
         if saved_files:
             response_data["files"] = saved_files
+        if pictures:
+            response_data["pictures"] = [{
+                "id": str(p["id"]) if save_turn else None, "name": p["name"], "type": p["type"], "available": save_turn,
+                "dataUrl": f"data:{p['type']};base64," + base64.b64encode(p["data"]).decode()} for p in pictures]
         
         if baymax.tools.evidence:
             response_data["web_evidence"] = baymax.tools.evidence
@@ -1664,10 +1766,12 @@ def get_chat_messages(request, chat_id):
         msgs, last = [], None
         qs    = list(qs)
         files = chat_files.of_chats([chat.history_id for chat in qs])
+        pictures = chat_files.of_chats([chat.history_id for chat in qs], made=True)
         for chat in qs:
             msgs.append({'role': 'user',      'content': chat.input_text,  'timestamp': chat.timestamp.isoformat(), 'id': str(chat.history_id),
                          'files': files.get(chat.history_id, [])})
             msgs.append({'role': 'assistant', 'content': chat.output_text, 'timestamp': chat.timestamp.isoformat(),
+                         'files': pictures.get(chat.history_id, []),
                          'steps': json.loads(chat.steps) if chat.steps else None})
             last = chat
 
@@ -1754,41 +1858,10 @@ def delete_chat(request, chat_id):
         return safe_error_response(request, logger, "delete_chat", e)
 
 # =============================================================================
-# Edge TTS API View
+# Voice (the providers are in media_router.py)
 # =============================================================================
-DEFAULT_VOICE = "en-US-AriaNeural"
-
-
-async def _edge_tts(text, voice):
-    import edge_tts
-    communicate = edge_tts.Communicate(text, voice)
-    audio_data = bytearray()
-    async for chunk in communicate.stream():
-        if chunk["type"] == "audio":
-            audio_data.extend(chunk["data"])
-    return bytes(audio_data)
-
-
-def _generate_tts_audio(text, voice=DEFAULT_VOICE) -> bytes:
-    """
-    Speech as MP3. Edge (natural voice) first, Google as the backup: Microsoft changes the
-    unofficial Edge service from time to time and then refuses every request until edge-tts is updated.
-    """
-    import asyncio
-    try:
-        audio = asyncio.run(asyncio.wait_for(_edge_tts(text, voice), timeout=12))
-        if audio:
-            return audio
-        logger.warning("Edge TTS returned no audio, using Google TTS")
-    except Exception as e:
-        logger.warning("Edge TTS failed (%s), using Google TTS. Try: pip install -U edge-tts", type(e).__name__)
-    from gtts import gTTS
-    buffer = io.BytesIO()
-    gTTS(text=text, lang="en", timeout=12).write_to_fp(buffer)
-    return buffer.getvalue()
-
-
 @csrf_exempt
+@optional_login_json
 @ratelimit(key=_guest_ip_key, rate=_guest_rate('30/h'), block=False)
 def tts_api(request):
     if getattr(request, 'limited', False):
@@ -1805,14 +1878,16 @@ def tts_api(request):
             params = request.POST
 
     text = str(params.get("text") or "").strip()[:1500]
-    voice = str(params.get("voice") or DEFAULT_VOICE)
+    voice = str(params.get("voice") or media_router.DEFAULT_VOICE)
+    # A conversation needs a quick voice, and guests do not use up the small free limits of the best ones
+    live = bool(params.get("live")) or not getattr(request, "user_obj", None)
     if not text:
         return JsonResponse({"status": "fail", "message": "No text provided"}, status=400)
 
     try:
-        return HttpResponse(_generate_tts_audio(text, voice), content_type="audio/mpeg")
-    except Exception as e:
-        logger.error("TTS generation error: %s", e, exc_info=True)
+        sound, kind = media_router.speak(text, voice, live)
+        return HttpResponse(sound, content_type=kind)
+    except media_router.MediaError:             # why is in the log already
         return JsonResponse({"status": "error", "message": "Voice is not available right now."}, status=503)
 
 

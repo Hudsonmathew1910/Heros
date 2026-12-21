@@ -9,6 +9,9 @@ urlpatterns = [
     path('', views.home, name='home'),
     path('chat/<uuid:chat_id>', views.chat_page, name='chat_page'),
     
+    # The company behind Heros
+    path('hagglab', views.hagglab, name='hagglab'),
+
     # Privacy Policy & Terms
     path('privacy', views.privacy_view, name='privacy'),
     path('terms', views.privacy_view, name='terms'),
@@ -55,6 +58,8 @@ urlpatterns = [
     path('api/mcp/<slug:handle>/delete', tools_views.delete_mcp, name='delete_mcp'),
     path('api/files/<uuid:file_id>', tools_views.chat_file, name='chat_file'),
     path('api/files/make', tools_views.make_file, name='make_file'),
+    path('api/files/delete', tools_views.delete_files, name='delete_files'),
+    path('api/storage', tools_views.storage, name='storage'),
 
     # Memory
     path('api/memory', tools_views.list_memories, name='list_memories'),

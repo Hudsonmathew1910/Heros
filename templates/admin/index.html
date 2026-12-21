@@ -111,6 +111,9 @@
             <a href="{% url 'admin:backend_broadcastmessage_add' %}" class="btn btn-primary px-3 py-2 fw-semibold shadow-sm" style="background: #6366f1; border: none;">
                 <i class="fas fa-paper-plane mr-2"></i> Send Email Broadcast
             </a>
+            <a href="{% url 'admin:backend_companyknowledge_changelist' %}" class="btn btn-outline-light px-3 py-2 fw-semibold">
+                <i class="fas fa-book me-1"></i> Company knowledge
+            </a>
             <a href="{% url 'admin:backend_user_changelist' %}" class="btn btn-outline-light px-3 py-2 fw-semibold">
                 <i class="fas fa-users-cog mr-2"></i> Manage Developers
             </a>
@@ -174,6 +177,18 @@
                 <div class="kpi-sub"><span class="text-light font-weight-bold">{{ kpi_active_keys }}</span> active developer API keys</div>
             </div>
         </div>
+    </div>
+
+    <!-- Database space: the files of the users are in it -->
+    <div class="custom-panel">
+        <div class="panel-header">
+            <h5 class="panel-title"><i class="fas fa-database" style="color: #818cf8;"></i> Database space</h5>
+            <span style="color: #cbd5e1;">{{ space.total }} of {{ space.limit }} MB</span>
+        </div>
+        <div class="progress" style="height: 10px; background: rgba(255,255,255,0.08);">
+            <div class="progress-bar {% if space.percent >= 60 %}bg-danger{% else %}bg-info{% endif %}" role="progressbar" style="width: {{ space.percent }}%;" aria-valuenow="{{ space.percent }}" aria-valuemin="0" aria-valuemax="100"></div>
+        </div>
+        <div class="kpi-sub mt-2">Made by Heros {{ space.made }} MB, chat uploads {{ space.uploads }} MB, Infinsight {{ space.infinsight }} MB.{% if space.percent >= 60 %} Time to move the files to Cloudflare R2.{% endif %}</div>
     </div>
 
     <!-- Notification Engine & Subscribers Summary -->

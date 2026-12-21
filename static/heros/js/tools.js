@@ -49,14 +49,13 @@ async function updateToolMenu() {
     _menuItems = [{ title: 'Log in to use connectors', text: 'Weather, GitHub, Notion and more', icon: 'fa-solid fa-right-to-bracket', find: '', run: showAuthScreen }];
     at.word = '';
   } else {
-    const item = (c, ready, tag) => ({
-      insert: ready ? `@${c.id} ` : null, title: `@${c.id}`, text: c.description, icon: c.icon,
-      find: `${c.id} ${c.name.toLowerCase()}`, tag, run: () => { switchToolsTab(tag === 'Connect' ? 'connectors' : 'mcp'); openSettings('tools'); } });
+    // One that is not connected or turned off can be picked too: the reply then has a card to do it
+    const item = (c, tag) => ({ insert: `@${c.id} `, title: `@${c.id}`, text: c.description, icon: c.icon, find: `${c.id} ${c.name.toLowerCase()}`, tag });
     _menuItems = [
-      ...tools.mcp.filter(s => s.own && s.enabled).map(s => item(s, true, 'MCP')),
-      ...tools.connectors.map(c => item(c, c.ready, c.ready ? '' : 'Connect')),
-      ...tools.mcp.filter(s => !s.own && s.enabled).map(s => item(s, true, 'MCP')),
-      ...tools.mcp.filter(s => !s.enabled).map(s => item(s, false, 'Turn on'))
+      ...tools.mcp.filter(s => s.own && s.enabled).map(s => item(s, 'MCP')),
+      ...tools.connectors.map(c => item(c, c.ready ? '' : 'Connect')),
+      ...tools.mcp.filter(s => !s.own && s.enabled).map(s => item(s, 'MCP')),
+      ...tools.mcp.filter(s => !s.enabled).map(s => item(s, 'Turn on'))
     ];
   }
   // Names that start with what was typed come first
@@ -134,7 +133,7 @@ function toolMenuKey(e) {
 })();
 
 /* ════════ STEPS: what Heros did between a message and its reply ════════ */
-const _STEP_NAMES = { skill: 'Skill', connector: 'Connector', mcp: 'MCP', search: 'Search', memory: 'Memory' };
+const _STEP_NAMES = { skill: 'Skill', connector: 'Connector', mcp: 'MCP', search: 'Search', memory: 'Memory', picture: 'Image', video: 'Video', voice: 'Voice', sound: 'Sound', studio: 'Studio' };
 
 function _stepHTML(s) {
   const running = s.state === 'running';
@@ -163,7 +162,17 @@ function _stepsSummary(steps) {
   const used = [...count(['skill'], 'skill', 'skills'), ...count(['connector'], 'connector', 'connectors'),
     ...count(['mcp'], 'MCP server', 'MCP servers'), ...count(['search'], 'web search', 'web searches')];
   const memory = steps.findLast(s => s.kind === 'memory');
-  return [used.length ? `Used ${used.join(', ')}` : '', memory ? `Memory: ${memory.title.toLowerCase()}` : ''].filter(Boolean).join(' · ');
+  const made = steps.filter(s => s.kind === 'picture' && s.state === 'done').length;
+  const tried = steps.some(s => s.kind === 'picture');
+  const film = steps.find(s => s.kind === 'video');
+  const video = film ? (film.state === 'done' ? 'Made a video' : 'Could not make the video') : '';
+  const said = steps.filter(s => s.kind === 'voice');
+  const voice = said.length ? (said.some(s => s.state === 'done') ? 'Made a voice-over' : 'Could not make the voice-over') : '';
+  const effect = steps.find(s => s.kind === 'sound');
+  const sound = effect ? (effect.state === 'done' ? 'Made a sound effect' : 'Could not make the sound effect') : '';
+  const studio = steps.filter(s => s.kind === 'studio').map(s => s.state === 'done' ? s.made : `Could not make the ${s.what}`);
+  const picture = made ? `Made ${made > 1 ? made + ' pictures' : 'a picture'}` : tried ? 'Could not make the picture' : '';
+  return [picture, video, voice, sound, ...new Set(studio), used.length ? `Used ${used.join(', ')}` : '', memory ? `Memory: ${memory.title.toLowerCase()}` : ''].filter(Boolean).join(' · ');
 }
 
 /* The row that stands between the user's message and the reply. While Heros works every step shows; with the
@@ -330,7 +339,7 @@ async function renderToolsPanel() {
     </div>`).join('');
 
   connectorBox.innerHTML = currentUser ? tools.connectors.map(c => {
-    let action = '<span class="badge">Ready</span>';
+    let action = c.ready ? '<span class="badge">Ready</span>' : '<span class="badge">Needs an account</span>';
     if (c.connected) action = `<button type="button" class="btn btn-sm btn-outline" data-disconnect="${c.id}">Disconnect</button>`;
     else if (c.account) action = `<button type="button" class="btn btn-sm" data-connect="${c.id}">Connect</button>`;
     return `
@@ -384,30 +393,74 @@ async function _sendSkill(file) {
   } catch (err) { showNotification(err.message, 'error', null, 6000); }
 }
 
-function _showTokenForm(id) {
-  const row = document.querySelector(`[data-connector="${id}"]`);
-  const connector = _tools.connectors.find(c => c.id === id);
-  if (!row || row.nextElementSibling?.classList.contains('token-form')) return;
+/* A form for the key of a connector or the token of an MCP server. `c` is one of /api/tools, or of the card below. */
+function _tokenForm(c, onDone) {
   const form = document.createElement('form');
   form.className = 'token-form';
+  const link = c.token_url ? ` <a href="${escHtml(c.token_url)}" target="_blank" rel="noopener">Open ${escHtml(c.name)}</a>` : '';
   form.innerHTML = `
-    <p>${escHtml(connector.token_help)} <a href="${escHtml(connector.token_url)}" target="_blank" rel="noopener">Open ${escHtml(connector.name)}</a></p>
+    <p>${escHtml(c.token_help || `Paste the token that ${c.name} gave you.`)}${link}</p>
     <div class="token-form-row">
-      <input type="password" class="auth-input" placeholder="Paste the token here" autocomplete="off" aria-label="${escHtml(connector.name)} token" />
-      <button type="submit" class="btn btn-sm">Save</button>
-    </div>`;
+      <input type="password" class="auth-input" placeholder="Paste the key here" autocomplete="off" aria-label="${escHtml(c.name)} key" />
+      <button type="submit" class="btn btn-sm">Connect</button>
+    </div>
+    <p class="form-error" role="alert"></p>`;
   form.onsubmit = async (e) => {
     e.preventDefault();
-    const btn = form.querySelector('button');
-    btn.disabled = true;
+    const btn = form.querySelector('button'), problem = form.querySelector('.form-error');
+    btn.disabled = true; btn.textContent = 'Checking…'; problem.textContent = '';
     try {
-      await _toolsPost(`/api/connectors/${id}/connect`, { token: form.querySelector('input').value });
-      showNotification(`${connector.name} connected`, 'success');
-      renderToolsPanel();
-    } catch (err) { btn.disabled = false; showNotification(err.message, 'error', null, 5000); }
+      await _toolsPost(c.mcp ? `/api/mcp/${c.id}/update` : `/api/connectors/${c.id}/connect`, { token: form.querySelector('input').value });
+      showNotification(`${c.name} connected`, 'success');
+      onDone();
+    } catch (err) { problem.textContent = err.message; }
+    btn.disabled = false; btn.textContent = 'Connect';
   };
+  return form;
+}
+
+function _showTokenForm(id) {
+  const row = document.querySelector(`[data-connector="${id}"]`);
+  if (!row || row.nextElementSibling?.classList.contains('token-form')) return;
+  const form = _tokenForm(_tools.connectors.find(c => c.id === id), renderToolsPanel);
   row.after(form);
   form.querySelector('input').focus();
+}
+
+/* ── The card in the chat: connect what the message needs, then send it again ── */
+/* `options` is what the server says: [{ id, name, icon, description, mcp, action, again, token_help, token_url }]. */
+function connectCard(options) {
+  const card = document.createElement('div');
+  card.className = 'connect-card';
+  const done = () => {
+    loadTools(true).catch(() => {});
+    const msg = messages.findLast(m => m.role === 'user');
+    if (msg && _resendLastMessage(msg, msg.content)) return;
+    card.innerHTML = '<p><i class="fa-solid fa-check step-ok"></i> Connected. Send your message again.</p>';
+  };
+  options.forEach(c => {
+    const row = document.createElement('div');
+    row.className = 'connect-option';
+    row.innerHTML = `<div class="help-icon"><i class="${escHtml(c.icon)}"></i></div>
+      <div class="help-text-group"><div class="help-title">${escHtml(c.name)} <span class="tool-handle">@${escHtml(c.id)}</span></div><div class="help-desc">${escHtml(c.description)}</div></div>
+      <button type="button" class="btn btn-sm">${c.action === 'on' ? 'Turn on' : c.again ? 'Connect again' : 'Connect'}</button>`;
+    card.appendChild(row);
+    const btn = row.querySelector('button');
+    const open = () => {
+      card.querySelectorAll('.token-form').forEach(f => f.remove());
+      const form = _tokenForm(c, done);
+      row.after(form);
+      return form;
+    };
+    btn.onclick = async () => {
+      if (c.action !== 'on') { open().querySelector('input').focus(); return; }
+      btn.disabled = true;
+      try { await _toolsPost(`/api/mcp/${c.id}/update`, { enabled: true }); done(); }
+      catch (err) { btn.disabled = false; showNotification(err.message, 'error', null, 5000); }
+    };
+    if (options.length === 1 && c.action !== 'on') { open(); btn.remove(); }
+  });
+  return card;
 }
 
 document.getElementById('spanel-tools')?.addEventListener('click', async (e) => {
