@@ -104,6 +104,22 @@ class UserMemory(models.Model):
     embedded_with = models.CharField(max_length=100, blank=True, default='')    # the model that made the vector
     updated_at = models.DateTimeField(default=timezone.now)
 
+# What Heros knows about HaggLab, the company behind it (see company.py). There is only one: a new upload replaces it.
+class CompanyKnowledge(models.Model):
+    name = models.CharField(max_length=200)
+    text = models.TextField()
+    parts = models.JSONField(default=list)                  # [{"title", "text"}], cut at the headings
+    vectors = models.JSONField(default=list)                # one for each part, or none: then the search goes by words
+    embedded_with = models.CharField(max_length=100, blank=True, default='')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "company knowledge"
+
+    def __str__(self):
+        return self.name
+
+
 # Skills a user added (the ones that come with Heros are files, see skill_files.py)
 class UserSkill(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

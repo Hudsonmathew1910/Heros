@@ -1,0 +1,36 @@
+/* The HaggLab page. Navigation, buttons and footer come from landing.css */
+
+.page-lab .container { max-width: 960px; }
+
+.lab-top { padding-top: 96px; padding-bottom: 40px; }
+.lab-top h1 { font-family: var(--font-serif); font-weight: 400; font-size: clamp(3.4rem, 11vw, 7rem); letter-spacing: -0.045em; line-height: 0.95; margin: 0; color: var(--text); }
+.lab-lede { font-size: var(--fs-lg); line-height: 1.6; color: var(--text-2); margin: 26px 0 0; max-width: 56ch; }
+.lab-idea { font-family: var(--font-serif); font-size: clamp(1.3rem, 2.6vw, 1.75rem); line-height: 1.4; color: var(--accent); margin: 26px 0 0; max-width: 36ch; text-wrap: balance; }
+.lab-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 34px; }
+
+.lab-section { padding-top: 56px; padding-bottom: 24px; }
+.lab-section h2 { font-family: var(--font-serif); font-weight: 400; font-size: clamp(1.7rem, 3.4vw, 2.3rem); letter-spacing: -0.02em; margin: 0 0 20px; color: var(--text); }
+
+.lab-rows { margin: 0; }
+.lab-rows > div { display: grid; grid-template-columns: minmax(180px, 280px) 1fr; gap: 6px 32px; padding: 16px 0; border-top: 1px solid var(--border); }
+.lab-rows dt { font-weight: 600; color: var(--text); }
+.lab-rows dd { margin: 0; color: var(--text-muted); line-height: 1.6; }
+
+.lab-product + .lab-product { margin-top: 40px; }
+.lab-product h3 { margin: 0; font-size: var(--fs-xl); font-weight: 600; color: var(--text); }
+.lab-product > p { margin: 6px 0 18px; color: var(--text-2); line-height: 1.6; }
+
+.lab-steps { margin: 0; padding: 0 0 0 1.3em; color: var(--text-2); font-size: var(--fs-md); line-height: 1.6; }
+.lab-steps li { padding: 6px 0 6px 6px; }
+.lab-steps li::marker { color: var(--accent); font-weight: 600; }
+
+.lab-links { list-style: none; margin: 0; padding: 0; }
+.lab-links li { display: grid; grid-template-columns: minmax(180px, 280px) 1fr; gap: 4px 32px; padding: 14px 0; border-top: 1px solid var(--border); }
+.lab-links span { color: var(--text-muted); }
+.lab-links a { color: var(--accent); overflow-wrap: anywhere; }
+.page-lab .footer-bottom { margin-top: 0; border-top: 0; padding-top: 0; }
+
+@media (max-width: 640px) {
+  .lab-top { padding-top: 56px; }
+  .lab-rows > div, .lab-links li { grid-template-columns: 1fr; }
+}

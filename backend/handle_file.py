@@ -10,7 +10,9 @@ class FileHandler:
     """Turns files into text (a picture into a description of it) and lets the AI answer about them."""
 
     TYPES = {".pdf": "pdf", ".doc": "docx", ".docx": "docx", ".txt": "txt",
-             ".jpg": "picture", ".jpeg": "picture", ".png": "picture", ".webp": "picture", ".gif": "picture"}
+             ".jpg": "picture", ".jpeg": "picture", ".png": "picture", ".webp": "picture", ".gif": "picture",
+             ".mp4": "recording", ".mov": "recording", ".mp3": "recording", ".wav": "recording", ".m4a": "recording",
+             ".flac": "recording", ".ogg": "recording"}
 
     def __init__(self, ai_model=None):
         """Initialize with an optional Baymax AI model instance."""
@@ -47,8 +49,8 @@ class FileHandler:
 
                 cleaned_text = self._clean_text(raw_text)
                 readable += 1
-                if file_type == "picture":
-                    cleaned_text = ("(A picture. This is what it shows. Talk about the picture itself, not about a description "
+                if file_type in ("picture", "recording"):
+                    cleaned_text = (f"(A {file_type}. This is what is in it. Talk about the {file_type} itself, not about a description "
                                     f"or a document.)\n{cleaned_text}")
                 else:
                     only_pictures = False
@@ -109,16 +111,16 @@ class FileHandler:
             return self._read_docx(file_path)
         elif file_type == "txt":
             return self._read_txt(file_path)
-        elif file_type == "picture":
+        elif file_type in ("picture", "recording"):
             return self._read_picture(file_path)
         return ""
 
     def _read_picture(self, file_path: str) -> str:
-        """What the picture shows. Raises MediaError with a message for the user."""
+        """What a picture shows, or what happens in a video or sound. Raises MediaError with a message for the user."""
         with open(file_path, "rb") as f:
             data = f.read()
-        tools = getattr(self.ai_model, "tools", None)
-        return media_router.see(data, getattr(tools, "user_text", ""), getattr(self.ai_model, "gemini_keys", ()))
+        gemini_keys, tools = getattr(self.ai_model, "gemini_keys", ()), getattr(self.ai_model, "tools", None)
+        return tools.look_at(data, gemini_keys) if tools else media_router.see(data, gemini_keys=gemini_keys)
 
     def _read_pdf(self, file_path: str) -> str:
         """Extract text from a PDF using pdfplumber."""

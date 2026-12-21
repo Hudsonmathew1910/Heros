@@ -1,14 +1,20 @@
+from django import forms
 from django.contrib import admin, messages
-from django.db.models import Sum, Count, Avg
+from django.db import connection, transaction
+from django.db.models import Sum, Count, Avg, Q
 from django.utils import timezone
 from datetime import timedelta
 
 from .models import (
     User, Api, ChatSession, Chat, Setting, AnonymousUsage,
     DeveloperApiKey, ExternalProviderKeys, ApiUsageTracking, ActivityLog,
-    BroadcastMessage
+    BroadcastMessage, ChatFile, CompanyKnowledge
 )
+from . import company
 from .notifications import send_broadcast
+from infinsight.models import UploadedFile
+
+FREE_DATABASE_MB = 500
 
 
 def _record(modeladmin, request, user, what):
@@ -181,6 +187,96 @@ class BroadcastMessageAdmin(admin.ModelAdmin):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Company knowledge: one file about HaggLab that Heros answers from (see company.py)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class CompanyKnowledgeForm(forms.ModelForm):
+    file = forms.FileField(required=False, label="Upload a file", widget=forms.ClearableFileInput(attrs={"accept": ".md,.txt"}),
+                           help_text="A .md or .txt file with headings. It replaces everything Heros knew about the company.")
+
+    class Meta:
+        model = CompanyKnowledge
+        fields = ("file", "text")
+        widgets = {"text": forms.Textarea(attrs={"rows": 28, "style": "width: 100%; font-family: monospace;"})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "text" in self.fields:
+            self.fields["text"].required = False
+            self.fields["text"].help_text = "Or change the text here. When you also choose a file, the file wins."
+
+    def clean(self):
+        data = super().clean()
+        file = data.get("file")
+        try:
+            if file and not file.name.lower().endswith((".md", ".txt")):
+                raise ValueError("Only .md and .txt files can be used.")
+            data["text"] = company.read(file.read(company.MAX_BYTES + 1) if file else (data.get("text") or "").encode())
+        except ValueError as e:
+            self.add_error("file" if file else "text", str(e))
+        return data
+
+
+@admin.register(CompanyKnowledge)
+class CompanyKnowledgeAdmin(admin.ModelAdmin):
+    form = CompanyKnowledgeForm
+    list_display = ('name', 'parts_count', 'search', 'updated_at')
+    readonly_fields = ('parts_count', 'search', 'on_the_page', 'updated_at')
+    fields = ('file', 'text', 'parts_count', 'search', 'on_the_page', 'updated_at')
+    actions = ['rebuild']
+
+    def get_fields(self, request, obj=None):
+        return self.fields if obj else ('file', 'text')
+
+    @admin.display(description="Parts")
+    def parts_count(self, obj):
+        return len(obj.parts)
+
+    @admin.display(description="Search")
+    def search(self, obj):
+        return "by meaning and words" if obj.vectors else "by words only (Gemini did not answer: use the action \"Build the index again\")"
+
+    @admin.display(description="Found for the HaggLab page")
+    def on_the_page(self, obj):
+        found = company.page()
+        return ", ".join(f"{len(found[k])} {k}" for k in ("services", "products", "stack", "links"))
+
+    def save_model(self, request, obj, form, change):
+        file = form.cleaned_data.get("file")
+        obj.name = file.name[:200] if file else obj.name or "Written in the admin"
+        self._store(obj)
+        if obj.vectors:
+            self.message_user(request, f"Heros now answers from this: {len(obj.parts)} parts. The old file is gone.", messages.SUCCESS)
+        else:
+            self.message_user(request, "Saved, but Gemini did not answer. Heros finds the facts by words only, until you use "
+                                       "the action \"Build the index again\".", messages.WARNING)
+
+    @admin.action(description="Build the index again")
+    def rebuild(self, request, queryset):
+        for obj in queryset:
+            self._store(obj)
+            self.message_user(request, f"{obj}: {len(obj.parts)} parts, search {self.search(obj)}.",
+                              messages.SUCCESS if obj.vectors else messages.WARNING)
+
+    @staticmethod
+    def _store(obj):
+        for field, value in company.index(obj.text).items():        # before the old one goes
+            setattr(obj, field, value)
+        with transaction.atomic():
+            obj.save()
+            CompanyKnowledge.objects.exclude(pk=obj.pk).delete()
+        company.forget_cache()
+
+    def delete_model(self, request, obj):
+        super().delete_model(request, obj)
+        company.forget_cache()
+
+    def delete_queryset(self, request, queryset):
+        super().delete_queryset(request, queryset)
+        company.forget_cache()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Override Admin Site Index View to Inject Analytics Dashboard Context
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -216,6 +312,22 @@ def custom_admin_index(request, extra_context=None):
 
     active_keys = DeveloperApiKey.objects.filter(is_active=True).count()
 
+    # Space: the files are in the database, and the free one holds 500 MB
+    mb = 1024 * 1024
+    chat_space = ChatFile.objects.aggregate(by_heros=Sum('stored', filter=Q(made=True)), uploads=Sum('stored', filter=Q(made=False)))
+    space = {
+        'made': round((chat_space['by_heros'] or 0) / mb, 1),
+        'uploads': round((chat_space['uploads'] or 0) / mb, 1),
+        'infinsight': round((UploadedFile.objects.aggregate(total=Sum('stored'))['total'] or 0) / mb, 1),
+        'limit': FREE_DATABASE_MB,
+    }
+    space['total'] = round(space['made'] + space['uploads'] + space['infinsight'], 1)
+    if connection.vendor == 'postgresql':
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_database_size(current_database())")
+            space['total'] = round(cursor.fetchone()[0] / mb, 1)
+    space['percent'] = min(100, round(space['total'] * 100 / FREE_DATABASE_MB))
+
     # Subscriber Breakdown
     sub_product_updates = Setting.objects.filter(notify_product_updates=True).count()
     sub_daily_usage = Setting.objects.filter(notify_daily_usage=True).count()
@@ -228,6 +340,7 @@ def custom_admin_index(request, extra_context=None):
 
     extra_context.update({
         'kpi_total_users': total_users,
+        'space': space,
         'kpi_active_users_24h': active_users_24h,
         'kpi_total_tokens': total_tokens,
         'kpi_tokens_24h': tokens_24h,

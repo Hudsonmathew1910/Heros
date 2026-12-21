@@ -967,7 +967,7 @@ async function sendMessage() {
   const inp = $('chatInput'); if (!inp) return;
   const text = inp.value.trim();
   if (!text && attachedFiles.length === 0) return;
-  if (attachedFiles.some(f => !f.dataUrl)) { showNotification('Your file is still loading. Try again in a moment.', 'info'); return; }
+  if (attachedFiles.some(f => !f.dataUrl && !f.id)) { showNotification('Your file is still loading. Try again in a moment.', 'info'); return; }
 
   const files = [...attachedFiles];
   inp.value = ''; inp.style.height = 'auto'; attachedFiles = [];
@@ -992,8 +992,8 @@ function _filesSaved(msg, saved) {
   const row = [...$$('#messages .user-row')].pop();
   msg.files = msg.files.map((f, i) => saved[i]?.id ? { ...f, ...saved[i] } : f);
   if (messages.includes(msg) && row) row.querySelector('.msg-files')?.replaceWith(_filesRow(msg.files));
-  const lost = saved.filter(f => !f.id).map(f => f.name);
-  if (lost.length) showNotification(`${lost.join(', ')}: too big to keep with the chat (10 MB at most). It is gone when you reload the page.`, 'info', null, 7000);
+  const lost = saved.filter(f => !f.id && f.why !== 'choice');
+  if (lost.length) showNotification(`${lost.map(f => f.name).join(', ')}: ${lost[0].why === 'full' ? 'not stored, because your storage is full (Settings > File manager)' : 'too big to keep with the chat (10 MB at most)'}. It is gone when you reload the page.`, 'info', null, 7000);
 }
 
 function _filesRow(files) {
@@ -1001,23 +1001,27 @@ function _filesRow(files) {
   box.className = 'msg-files';
   box.innerHTML = files.map(f => {
     const src = f.dataUrl || (f.id && f.available ? `/api/files/${f.id}` : '');
-    if (f.type === 'video/mp4' && src) return `<video class="msg-video" controls playsinline preload="metadata" src="${escHtml(src)}" aria-label="${escHtml(f.name)}"></video>`;
+    const mark = f.id ? `data-file="${escHtml(f.id)}"` : '';
+    if (f.type === 'video/mp4' && src) return `<div class="msg-video" ${mark}><video controls playsinline preload="metadata" src="${escHtml(src)}" aria-label="${escHtml(f.name)}"></video>
+        <button type="button" data-view="${escHtml(f.name)}" title="Open" aria-label="Open ${escHtml(f.name)}"><i class="fa-solid fa-expand"></i></button></div>`;
     if (f.type?.startsWith('audio/') && src) {
-      return `<div class="msg-audio"><audio controls preload="metadata" src="${escHtml(src)}" aria-label="${escHtml(f.name)}"></audio>
+      // Several at once, such as the tracks of a song: say which is which
+      const part = files.filter(x => x.type?.startsWith('audio/')).length > 1 ? `<span class="msg-audio-name">${escHtml(f.name.replace(/^heros-/, '').replace(/-[a-z0-9]{6}\.\w+$|\.\w+$/, '').replace(/-/g, ' '))}</span>` : '';
+      return `<div class="msg-audio" ${mark}>${part}<audio controls preload="metadata" src="${escHtml(src)}" aria-label="${escHtml(f.name)}"></audio>
         <a href="${escHtml(src)}" download="${escHtml(f.name)}" title="Download ${escHtml(f.name)}" aria-label="Download ${escHtml(f.name)}"><i class="fa-solid fa-download"></i></a></div>`;
     }
     if (f.type?.startsWith('image/') && src) {
-      return `<a class="img-link" href="${escHtml(src)}" download="${escHtml(f.name)}" title="Download ${escHtml(f.name)}"><img class="img-preview" src="${escHtml(src)}" alt="${escHtml(f.name)}"/></a>`;
+      return `<button type="button" class="img-link" ${mark} data-view="${escHtml(f.name)}" title="Open ${escHtml(f.name)}"><img class="img-preview" src="${escHtml(src)}" alt="${escHtml(f.name)}"/></button>`;
     }
     const inside = `<span class="file-badge-icon"><i class="fa-regular fa-file-lines"></i></span><span class="file-badge-name">${escHtml(f.name)}</span>`;
-    if (f.id && f.available) return `<a class="file-badge" href="/api/files/${f.id}" download title="Download ${escHtml(f.name)}">${inside}</a>`;
-    return f.id ? `<div class="file-badge gone" title="No longer stored, to make room for newer files">${inside}</div>` : `<div class="file-badge">${inside}</div>`;
+    if (f.id && f.available) return `<a class="file-badge" ${mark} href="/api/files/${f.id}" download title="Download ${escHtml(f.name)}">${inside}</a>`;
+    return f.id ? `<div class="file-badge gone" title="${escHtml(f.name)} is no longer stored"><span class="file-badge-icon"><i class="fa-regular fa-trash-can"></i></span><span class="file-badge-name">File deleted</span></div>` : `<div class="file-badge">${inside}</div>`;
   }).join('');
   return box;
 }
 
 /* Show a message and get the reply. `editId` is the id of the saved message this one replaces. */
-async function _dispatchMessage(text, files, editId = null) {
+async function _dispatchMessage(text, files, editId = null, saveFiles = true) {
   activateChatBg();
 
   let taskType = activeMode;
@@ -1084,6 +1088,7 @@ async function _dispatchMessage(text, files, editId = null) {
         has_files:        userMsg.files.length > 0,
         file_count:       userMsg.files.length,
         files:            userMsg.files.map(_fileToSend),
+        save_files:       saveFiles,        // the server then says when there is no room (storage.js)
         is_developer:     isDeveloperMode,
         dev_provider:     isDeveloperMode ? devConfig.provider : '',
         dev_model_name:   isDeveloperMode ? devConfig.model : '',
@@ -1123,7 +1128,9 @@ async function _dispatchMessage(text, files, editId = null) {
         time_taken: data.time_taken,
         web_evidence: data.web_evidence,
         steps: data.steps,
-        files: data.pictures || []
+        files: data.pictures || [],
+        storage_full: data.storage_full,
+        connect: data.connect
       };
       messages.push(aiMsg);
       live.end(aiMsg);
@@ -1146,7 +1153,8 @@ async function _dispatchMessage(text, files, editId = null) {
         showNotification('Session expired. Please login again', 'error');
         _resetToLoggedOut();
       } else {
-        renderMessage({ role: 'assistant', content: `Error: ${data.message || 'Something went wrong'}` });
+        renderMessage(data.storage_full ? { role: 'assistant', content: data.message, storage_full: data.storage_full }
+          : { role: 'assistant', content: `Error: ${data.message || 'Something went wrong'}` });
       }
     }
   } catch (err) {
@@ -1298,14 +1306,14 @@ function startEditMessage(btn) {
 }
 
 /* Replace the last message and its reply with a new try. False when `msg` is no longer the last message. */
-function _resendLastMessage(msg, text) {
+function _resendLastMessage(msg, text, saveFiles = true) {
   const at = messages.indexOf(msg);
   if (isLoading || voiceActive || at === -1 || messages.slice(at + 1).some(m => m.role === 'user')) return false;
   const row = [...$$('#messages .user-row')].pop();
   messages.length = at;                                   // the old message and reply leave the history
   while (row.nextSibling) row.nextSibling.remove();
   row.remove();
-  _dispatchMessage(text, msg.files || [], msg.id || null);
+  _dispatchMessage(text, msg.files || [], msg.id || null, saveFiles);
   return true;
 }
 
@@ -1435,6 +1443,8 @@ function renderMessage(msg, scroll = true) {
     }
   }
 
+  if (msg.storage_full) row.querySelector('.bubble').after(storageCard(msg.storage_full));
+  if (msg.connect?.length) row.querySelector('.bubble').after(connectCard(msg.connect));
   if (!isUser && msg.steps?.length) container.appendChild(stepsRow(msg.steps, true));
   container.appendChild(row);
 
@@ -1883,6 +1893,7 @@ function switchSettingsNav(name) {
   $('spanel-' + name)?.classList.add('active');
   if (name === 'tools') renderToolsPanel();
   if (name === 'memory') renderMemoryPanel();
+  if (name === 'storage') renderStoragePanel();
   if (name === 'apikeys') {
     updateApiKeysPlaceholders();
   }
@@ -2161,8 +2172,8 @@ function handleFiles(files) {
 function renderChip(item) {
   const row = $('attachPreviewRow'); if (!row) return;
   const chip = document.createElement('div');
-  chip.className = 'attach-chip'; chip.dataset.name = item.name;
-  const icon = item.type.startsWith('image/') ? 'fa-image' : 'fa-file';
+  chip.className = 'attach-chip'; chip.dataset.name = item.name; chip.dataset.id = item.id || '';
+  const icon = { image: 'fa-image', audio: 'fa-file-audio', video: 'fa-file-video' }[item.type.split('/')[0]] || 'fa-file';
   chip.innerHTML = `<i class="fa-regular ${icon}" style="font-size:0.75rem;flex-shrink:0;"></i>
     <span>${escHtml(item.name)}</span>
     <i class="fa-solid fa-xmark rm-chip" ></i>`;

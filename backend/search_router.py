@@ -52,8 +52,9 @@ _EXPLICIT_SEARCH = re.compile(
 
 _REQUEST = re.compile(r"^\W*SEARCH_REQUIRED:\s*(.+)", re.IGNORECASE | re.MULTILINE)
 # AIs sometimes forget the keyword for the tools that make something, and break a script to speak into lines
-_BARE = re.compile(r"\A[^\w@]*(?=@(?:image|video|voice)[:\s])", re.IGNORECASE)
-_SCRIPT = re.compile(r"(^\W*SEARCH_REQUIRED:\W*@voice\b)(.*?)(?=^\W*SEARCH_REQUIRED:|\Z)", re.IGNORECASE | re.MULTILINE | re.DOTALL)
+_BARE = re.compile(r"\A[^\w@]*(?=@(?:image|video|voice|sound|music|photo|footage|cloudflare|pollinations|wavespeed|elevenlabs|pexels)[:\s])", re.IGNORECASE)
+# A text to speak, a dialogue and the lyrics of a song can have many lines
+_SCRIPT = re.compile(r"(^\W*SEARCH_REQUIRED:\W*@(?:voice|music|(?:cloudflare|pollinations|elevenlabs)\W+(?:\([\w-]+\)\W*)?(?:voice|dialogue|music|subtitles))\b)(.*?)(?=^\W*SEARCH_REQUIRED:|\Z)", re.IGNORECASE | re.MULTILINE | re.DOTALL)
 
 GROUNDING_RULES = """HOW TO USE THE WEB RESULTS:
 1. First check that the results are about what the user actually asked. Search engines often return pages
@@ -90,10 +91,16 @@ def asks_for_search(text: str) -> bool:
     return bool(_EXPLICIT_SEARCH.search(text or ""))
 
 
+def _in_one_line(m):
+    lines = [" ".join(line.split()) for line in m[2].splitlines() if line.strip()]
+    text = (" " if m[1].lower().endswith(("voice", "subtitles")) else " | ").join(lines)
+    return f"{m[1]}{'' if text.startswith(':') else ' '}{text}\n"
+
+
 def get_search_queries(response: str | None) -> list[str]:
     """Every query of a SEARCH_REQUIRED reply. Empty when the reply is a normal answer."""
     response = _BARE.sub("SEARCH_REQUIRED: ", response or "")
-    response = _SCRIPT.sub(lambda m: f"{m[1]} {' '.join(m[2].split())}\n", response)
+    response = _SCRIPT.sub(_in_one_line, response)
     queries = (q.strip().strip("[]\"'`* ").strip() for q in _REQUEST.findall(response))
     return list(dict.fromkeys(q for q in queries if q))
 

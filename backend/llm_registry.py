@@ -56,7 +56,7 @@ def embedding_model() -> str:
 
 
 def media_models(kind: str) -> list[tuple[str, str]]:
-    """(provider, model) in the order to try, for "vision", "image", "voice" or "voice_live" (see media_router.py)."""
+    """(provider, model) in the order to try, for "vision", "image", "read_aloud" and so on (see media_router.py)."""
     return [tuple(pair) for pair in _load()["media"][kind]]
 
 

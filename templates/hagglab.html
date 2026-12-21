@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}HaggLab, the studio behind Heros{% endblock %}
+{% block og_title %}HaggLab, the studio behind Heros{% endblock %}
+{% block description %}HaggLab is the software and AI studio that makes Heros. It was founded by Hudson Mathew.{% endblock %}
+{% block body_class %}page-landing page-lab{% endblock %}
+
+{% block head %}
+  <link rel="stylesheet" href="{% static 'heros/css/landing.css' %}" />
+  <link rel="stylesheet" href="{% static 'heros/css/hagglab.css' %}" />
+{% endblock %}
+
+{% block body %}
+<div class="wrap">
+  <nav class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="{% url 'landing' %}">
+        <img src="{% static 'images/heros-face.png' %}" alt="" class="brand-logo" />
+        <span class="brand-word">Heros</span>
+      </a>
+      <div class="nav-actions">
+        <button class="icon-btn" type="button" data-theme-toggle aria-label="Toggle theme"><i class="fa-solid fa-circle-half-stroke"></i></button>
+        <a href="{% url 'home' %}" class="btn btn-sm">Open Chat</a>
+      </div>
+    </div>
+  </nav>
+
+  <main>
+    <header class="lab-top container">
+      <h1>HaggLab</h1>
+      <p class="lab-lede">{{ lab.type|default:"Software and AI studio" }}{% if lab.founder %}, founded by {{ lab.founder }}{% endif %}. We make Heros.</p>
+      {% if lab.idea %}<p class="lab-idea">{{ lab.idea }}</p>{% endif %}
+      <div class="lab-actions">
+        {% if lab.website %}<a href="{{ lab.website }}" class="btn btn-lg" target="_blank" rel="noopener">Visit HaggLab <i class="fa-solid fa-arrow-up-right-from-square"></i></a>{% endif %}
+        <a href="{% url 'home' %}" class="btn btn-lg btn-outline">Try Heros</a>
+      </div>
+    </header>
+
+    {% if lab.services %}
+    <section class="lab-section container">
+      <h2>What we build</h2>
+      <dl class="lab-rows">
+        {% for service in lab.services %}
+        <div><dt>{{ service.name }}</dt><dd>{{ service.text }}</dd></div>
+        {% endfor %}
+      </dl>
+    </section>
+    {% endif %}
+
+    {% if lab.products %}
+    <section class="lab-section container">
+      <h2>Our products</h2>
+      {% for product in lab.products %}
+      <article class="lab-product">
+        <h3>{{ product.name }}</h3>
+        <p>{{ product.what }}</p>
+        {% if product.parts %}
+        <dl class="lab-rows">
+          {% for name, text in product.parts %}<div><dt>{{ name }}</dt><dd>{{ text }}</dd></div>{% endfor %}
+        </dl>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </section>
+    {% endif %}
+
+    {% if lab.steps %}
+    <section class="lab-section container">
+      <h2>How we work</h2>
+      <ol class="lab-steps">{% for step in lab.steps %}<li>{{ step }}</li>{% endfor %}</ol>
+    </section>
+    {% endif %}
+
+    {% if lab.stack %}
+    <section class="lab-section container">
+      <h2>What we build with</h2>
+      <dl class="lab-rows">
+        {% for name, text in lab.stack %}<div><dt>{{ name }}</dt><dd>{{ text }}</dd></div>{% endfor %}
+      </dl>
+    </section>
+    {% endif %}
+
+    {% if lab.links %}
+    <section class="lab-section container" id="contact">
+      <h2>Find us</h2>
+      <ul class="lab-links">
+        {% for link in lab.links %}
+        <li><span>{{ link.name }}</span><a href="{{ link.url }}"{% if link.kind != "email" %} target="_blank" rel="noopener"{% endif %}>{{ link.show }}</a></li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+  </main>
+
+  <footer class="footer-refined">
+    <div class="footer-bottom">
+      <span>&copy; 2026 HaggLab</span>
+      <span><a href="{% url 'landing' %}">About Heros</a> &nbsp; <a href="{% url 'terms' %}">Terms &amp; Policies</a></span>
+    </div>
+  </footer>
+</div>
+{% endblock %}

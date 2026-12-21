@@ -6,6 +6,7 @@ API of the Skills & Connectors and Memory settings pages, of the / and @ menus i
 
 import logging
 import re
+import uuid
 from datetime import timedelta
 from urllib.parse import quote, urlsplit
 
@@ -13,6 +14,7 @@ import requests
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.utils import timezone
+from django_ratelimit.core import is_ratelimited
 from django_ratelimit.decorators import ratelimit
 
 from . import chat_files, make_files, mcp_servers, media_router, memory, skill_files
@@ -50,11 +52,18 @@ def list_tools(request):
         # Guests cannot use connectors, like web search
         "connectors": [{
             "id": c.id, "name": c.name, "icon": c.icon, "description": c.description, "account": c.account,
-            "connected": c.key_name in connected, "ready": c.account != "required" or c.key_name in connected,
+            "connected": c.key_name in connected, "ready": _ready(c, connected),
             "token_help": c.token_help, "token_url": c.token_url,
         } for c in CONNECTORS.values()] if user else [],
         "mcp": servers,
     })
+
+
+def _ready(connector, connected):
+    """@image and the like have no account of their own: they need one of those that can do it."""
+    if connector.makes and not connector.account:
+        return any(i not in CONNECTORS or CONNECTORS[i].key_name in connected for i in media_router.makers(connector.makes[0]))
+    return connector.account != "required" or connector.key_name in connected
 
 
 def _servers(user):
@@ -174,7 +183,9 @@ def add_mcp(request):
 @login_required_json
 @json_only
 def update_mcp(request, handle):
-    """POST /api/mcp/<id>/update {"enabled": bool} or {"allow_all": bool}"""
+    """POST /api/mcp/<id>/update {"enabled": bool}, {"allow_all": bool} or {"token": "..."}, which is tried first"""
+    if "token" in request.json_data:
+        return _new_token(request, handle)
     changes = {k: request.json_data[k] for k in ("enabled", "allow_all") if isinstance(request.json_data.get(k), bool)}
     server = UserMcpServer.objects.filter(user=request.user_obj, handle=handle)
     if handle in mcp_servers.PRESETS:
@@ -184,6 +195,27 @@ def update_mcp(request, handle):
             user=request.user_obj, handle=handle, defaults={"enabled": changes["enabled"]})
     elif not changes or not server.update(**changes):
         return _fail("MCP server not found", 404)
+    return JsonResponse({"status": "success"})
+
+
+def _new_token(request, handle):
+    if is_ratelimited(request, group="mcp_token", key=lambda group, r: str(r.user_obj.user_id), rate="20/h", increment=True):
+        return _fail("Too many tries. Please wait an hour.", 429)
+    server = UserMcpServer.objects.filter(user=request.user_obj, handle=handle).exclude(url="").first()
+    if not server or handle in mcp_servers.PRESETS:
+        return _fail("MCP server not found", 404)
+    token = str(request.json_data["token"]).strip()
+    if not token or len(token) > 4000 or not token.isascii() or not token.isprintable():
+        return _fail("Paste the token first")
+    try:
+        with McpClient(server.url, token) as client:
+            client.list_tools()
+    except McpError as e:
+        return _fail(str(e))
+    except (ValueError, requests.RequestException):
+        return _fail("The server did not answer. Try again in a minute.")
+    server.token = token
+    server.save(update_fields=["token"])
     return JsonResponse({"status": "success"})
 
 
@@ -287,6 +319,28 @@ def chat_file(request, file_id):
             response.status_code, response.content = 206, data[start:end + 1]
             response["Content-Range"] = f"bytes {start}-{end}/{len(data)}"
     return response
+
+
+@login_required_json
+def storage(request):
+    """GET /api/storage: how full the two spaces of the user are, and their files."""
+    used = chat_files.used(request.user_obj)
+    return JsonResponse({"status": "success", "files": chat_files.listing(request.user_obj), "spaces": {
+        name: {"used": used[made], "limit": chat_files.MAX_SPACE[made]} for name, made in (("made", True), ("uploads", False))}})
+
+
+@login_required_json
+@json_only
+def delete_files(request):
+    """POST /api/files/delete {ids}"""
+    ids = request.json_data.get("ids")
+    try:
+        ids = [uuid.UUID(str(i)) for i in ids[:1000]] if isinstance(ids, list) else []
+    except ValueError:
+        ids = []
+    if not ids:
+        return _fail("Choose a file to delete.")
+    return JsonResponse({"status": "success", "deleted": chat_files.erase(request.user_obj, ids)})
 
 
 def _who(group, request):

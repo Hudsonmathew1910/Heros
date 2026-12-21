@@ -127,6 +127,23 @@ class ModelLimitTests(SimpleTestCase):
         self.assertEqual(tokens, 2048)
         self.assertTrue(messages[-2]["content"].startswith("9 "))       # the newest are kept
 
+    def test_the_last_question_and_reply_always_go_along(self):
+        old = [{"role": "user", "content": "an older question"}, {"role": "assistant", "content": "an older reply"}]
+        last = [{"role": "user", "content": "Why was Gemini Pro removed from Jio?"}, {"role": "assistant", "content": "The offer ended. " + "\u0b85" * 9000}]
+        follow_up = {"role": "user", "content": "Will they bring it back?" + " tools" * 1700}
+        system = {"role": "system", "content": "s" * 5000 + Baymax.HERO_AI_UNIVERSE + "\n\nmemory"}
+        for limit in (4000, 6000, 8000, 12000):
+            with self.subTest(limit):
+                messages, tokens = fit_messages([system, *old, *last, follow_up], 2048, limit)
+                self.assertEqual(messages[-1], follow_up)
+                self.assertIn(last[0], messages)
+                self.assertTrue(messages[-2]["content"].startswith("The offer ended."))
+                self.assertTrue(messages[0]["content"].endswith("memory"))
+                if limit >= 8000:
+                    self.assertLessEqual(sum(len(m["content"].encode()) for m in messages) // 3 + tokens, limit)
+        self.assertEqual(fit_messages([system, *old, follow_up], 2048, 30000)[0], [system, *old, follow_up])
+        self.assertEqual(len(fit_messages([system, follow_up], 2048, 6000)[0]), 2)
+
     def test_groq_learns_its_limit(self):
         answers = [MagicMock(status_code=413, text="Limit 8000, Requested 9961"),
                    MagicMock(status_code=200, json=lambda: {"choices": [{"message": {"content": "hi"}}]})]

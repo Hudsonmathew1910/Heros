@@ -15,8 +15,8 @@
   "media": {
     "vision": [
       ["gemini", "gemini-3.5-flash-lite"],
-      ["cloudflare", "@cf/google/gemma-4-26b-a4b-it"],
-      ["nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b"]
+      ["gemini", "gemini-3.6-flash"],
+      ["cloudflare", "@cf/google/gemma-4-26b-a4b-it"]
     ],
     "image": [
       ["cloudflare", "@cf/black-forest-labs/flux-1-schnell"],
@@ -24,21 +24,82 @@
       ["wavespeed", "wavespeed-ai/flux-schnell"]
     ],
     "video": [
-      ["wavespeed", "wavespeed-ai/wan-2.2/t2v-480p-ultra-fast"],
+      ["wavespeed", "wavespeed-ai/wan-2.2/t2v-480p-ultra-fast"]
+    ],
+    "video_sound": [
       ["wavespeed", "pruna-ai/p-video/text-to-video"]
     ],
+    "photo": [
+      ["pexels", ""],
+      ["openverse", ""]
+    ],
+    "footage": [
+      ["pexels", ""]
+    ],
     "voice": [
-      ["gemini", "gemini-3.8-flash-lite-tts"],
       ["cloudflare", "@cf/deepgram/aura-1"],
       ["pollinations", "openai/tts-1"],
+      ["elevenlabs", "eleven_multilingual_v2"]
+    ],
+    "sound": [
+      ["elevenlabs", "eleven_text_to_sound_v3"]
+    ],
+    "music": [
+      ["elevenlabs", "music_v2_5"]
+    ],
+    "dialogue": [
+      ["elevenlabs", "eleven_v3"]
+    ],
+    "design": [
+      ["elevenlabs", "eleven_ttv_v3"]
+    ],
+    "keep": [
+      ["elevenlabs", ""]
+    ],
+    "change": [
+      ["elevenlabs", "eleven_multilingual_sts_v2"]
+    ],
+    "clean": [
+      ["elevenlabs", ""]
+    ],
+    "dub": [
+      ["elevenlabs", "dubbing_v2.5"]
+    ],
+    "lipsync": [
+      ["elevenlabs", "eleven_lipsync_v1"]
+    ],
+    "split": [
+      ["elevenlabs", ""]
+    ],
+    "score": [
+      ["elevenlabs", ""]
+    ],
+    "transcript": [
+      ["elevenlabs", "scribe_v3"]
+    ],
+    "subtitles": [
+      ["elevenlabs", "scribe_v3"]
+    ],
+    "clone": [
+      ["elevenlabs", ""]
+    ],
+    "voices": [
+      ["elevenlabs", ""]
+    ],
+    "elevenlabs_image": [
+      ["elevenlabs", "gemini-3.1-flash-image"]
+    ],
+    "elevenlabs_video": [
+      ["elevenlabs", "veo-3.1-fast-generate-001"]
+    ],
+    "read_aloud": [
+      ["gemini", "gemini-3.8-flash-lite-tts"],
       ["edge", ""],
       ["google", ""]
     ],
     "voice_live": [
       ["edge", ""],
-      ["cloudflare", "@cf/deepgram/aura-1"],
       ["gemini", "gemini-3.8-flash-lite-tts"],
-      ["pollinations", "openai/tts-1"],
       ["google", ""]
     ]
   },

@@ -148,14 +148,14 @@ def _fingerprint(model, text) -> str:
     return hashlib.sha256(f"{model}|{text}".encode()).hexdigest()[:24]
 
 
-def _embed(key, model, question, texts) -> list:
+def _embed(key, model, question, texts, about="About the user") -> list:
     """One small vector (a byte per number) for the question and for every text."""
     def ask(text, task):
         return {"model": f"models/{model}", "content": {"parts": [{"text": text}]}, "taskType": task,
                 "outputDimensionality": _DIMENSIONS}
     response = requests.post(
         _EMBED_URL.format(model), headers={"x-goog-api-key": key}, timeout=(3, 6),
-        json={"requests": [ask(question, "RETRIEVAL_QUERY")] + [ask(f"About the user: {t}", "RETRIEVAL_DOCUMENT") for t in texts]})
+        json={"requests": [ask(question, "RETRIEVAL_QUERY")] + [ask(f"{about}: {t}", "RETRIEVAL_DOCUMENT") for t in texts]})
     response.raise_for_status()
     out = []
     for item in response.json()["embeddings"]:
