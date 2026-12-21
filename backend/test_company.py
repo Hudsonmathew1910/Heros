@@ -60,7 +60,7 @@ class FileTests(SimpleTestCase):
                 company.read(data)
 
     def test_which_questions_are_about_us(self):
-        for text in ("What is HaggLab?", "who made you", "Who is your developer?", "who are you?", "are you ChatGPT?", "what can you do", "Who is Hudson Mathew",
+        for text in ("What is HaggLab?", "What is HaggLab Tech?", "who made you", "Who is your developer?", "who are you?", "are you ChatGPT?", "what can you do", "Who is Hudson Mathew",
                      "tell me about heros", "what is Baymax", "Is Hero's AI free?", "how big is your team", "hagg lab price"):
             self.assertTrue(company.is_about_us(text), text)
         for text in ("what is 2+2?", "who is the CM of Tamil Nadu", "my company needs a logo", "who created Python?", "write a poem about superheroes", "can you help me?",
@@ -135,7 +135,7 @@ class KnowledgeTests(TestCase):
 
     def test_the_page(self):
         page = self.client.get("/hagglab")
-        for text in ("Hudson Mathew", "Website Development", "Haggi", "Infinsight", "mailto:hagglab.tech@gmail.com", "Clear scope before work starts"):
+        for text in ("Hudson Mathew", "Website Development", "Haggi", "Infinsight", "mailto:hagglab.tech@gmail.com", "Clear scope before work starts", "Who built you?", "Stop doing repeat work by hand.", "<li>CSS</li><li>JavaScript</li>", "lab-art"):
             self.assertContains(page, text)
         for text in ("Rules for Heros", "CV", "Not the same as"):
             self.assertNotContains(page, text)
@@ -146,7 +146,7 @@ class KnowledgeTests(TestCase):
         page = self.client.get("/hagglab")
         self.assertContains(page, "Small &lt;b&gt;robots&lt;/b&gt;")
         self.assertContains(page, "https://shop.example.com/")
-        for text in ("javascript:alert", "Our products", "Website Development"):
+        for text in ("javascript:alert", "Our products", "Website Development", "Ask Heros anything"):
             self.assertNotContains(page, text)
 
 
@@ -163,7 +163,7 @@ class ChatTests(_ChatCase):
         self.assertIn("COMPANY FACTS", self.prompts[0])
         self.chat("What is Python?")
         self.assertNotIn("COMPANY FACTS", self.prompts[0])
-        self.assertIn("built by HaggLab", self.prompts[0])      # who it is, Heros always knows
+        self.assertIn("built by HaggLab Tech", self.prompts[0])      # who it is, Heros always knows
 
 
 del _ChatCase

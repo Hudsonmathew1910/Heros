@@ -236,10 +236,10 @@ class CompanyKnowledgeAdmin(admin.ModelAdmin):
     def search(self, obj):
         return "by meaning and words" if obj.vectors else "by words only (Gemini did not answer: use the action \"Build the index again\")"
 
-    @admin.display(description="Found for the HaggLab page")
+    @admin.display(description="Found for the HaggLab Tech page")
     def on_the_page(self, obj):
         found = company.page()
-        return ", ".join(f"{len(found[k])} {k}" for k in ("services", "products", "stack", "links"))
+        return ", ".join(f"{len(found[k])} {k}" for k in ("services", "products", "tools", "links"))
 
     def save_model(self, request, obj, form, change):
         file = form.cleaned_data.get("file")

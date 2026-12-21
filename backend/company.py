@@ -151,7 +151,7 @@ def prompt(question, history=(), gemini_key=None) -> str:
     rules = [p for p in known["parts"] if re.search(r"\brules\b", p["title"], re.IGNORECASE)][:2]
     parts = _best(known, question[:2000], gemini_key, skip=rules)
     return heros_name(
-        "COMPANY FACTS, from the official HaggLab file. HaggLab is the company that makes Heros. If the message is about Heros, HaggLab, "
+        "COMPANY FACTS, from the official HaggLab Tech file. HaggLab Tech (or HaggLab) is the company that makes Heros. If the message is about Heros, HaggLab, "
         "its people or its products, answer from these facts and from what these instructions say about Heros. Do NOT search the web "
         "or use a connector for it. What is written in neither place you do not know: say so, and never guess people, clients, "
         "history or prices. If the message is about something else that has the same name (a film, a game, a philosopher), ignore "
@@ -192,6 +192,11 @@ def _fields(text) -> list[tuple]:
             re.findall(r"^\s*- \*\*(.+?)\*\*[ :—–-]*(\S.*)$", text, re.MULTILINE)]
 
 
+# The drawing next to a type of work (partials/hagglab_art.html): the first match counts
+_ART = (("care", r"maintenance|support"), ("api", r"\bapi|backend"), ("auto", r"automation"), ("data", r"data|machine learning"),
+        ("app", r"\bapp"), ("site", r"web"), ("ai", r"\bai\b|chatbot"))
+
+
 def page() -> dict:
     """What the HaggLab page shows. A part that the file does not have is left out of the page."""
     sections = {}
@@ -214,6 +219,11 @@ def page() -> dict:
         if name and what:
             parts = [(n, v) for n, v in fields if n in ("Baymax", "Infinsight", "Zeno", "Zuno", "Halo")]
             products.append({"name": heros_name(name.group(1).strip()), "what": what, "parts": parts})
+    answers = _fields(section(r"^answers"))
+    chat = [(asks[0], says) for asks, says in ((re.findall(r"[^?]+\?", q), a) for q, a in answers)
+            if asks and re.search(r"who built you|what can heros do", asks[0], re.IGNORECASE)][:2]
+    tools = [t.strip() for _, text in _fields(section(r"tech stack")) for t in re.split(r",\s*|\s+and\s+", text.rstrip(". ")) if t.strip()]
+    half = (len(tools) + 1) // 2
     links = []
     for name, value in _fields(section(r"^links")):
         if re.fullmatch(r"[\w.+-]+@[\w-]+(\.[\w-]+)+", value):
@@ -222,10 +232,10 @@ def page() -> dict:
             links.append({"name": name, "show": re.sub(r"^https://(www\.)?|/$", "", value), "url": value,
                           "kind": "instagram" if "instagram.com" in value else "website"})
     return {
-        "type": fact("^type"), "founder": fact("founder"), "does": fact("does"), "idea": fact("idea"),
+        "type": fact("^type"), "founder": fact("founder"), "does": fact("does"), "headline": [s for s in re.split(r"(?<=[.!?])\s+", fact("idea"), maxsplit=1) if s], "chat": chat,
         "steps": [s.strip().rstrip(".").capitalize() for s in re.split(r",\s*", fact("works")) if s.strip()],
-        "services": [{"name": n, "text": t} for n, t in re.findall(
+        "services": [{"name": n, "text": t, "kind": next((k for k, words in _ART if re.search(words, n, re.IGNORECASE)), "")} for n, t in re.findall(
             r"^\d+\.\s+\*\*(.+?)\*\*\s*[—–:-]+\s*(.+)$", section(r"builds|types of work|services"), re.MULTILINE)],
-        "products": products, "stack": _fields(section(r"tech stack")), "links": links,
+        "products": products, "tools": tools, "tool_rows": [row for row in (tools[:half], tools[half:]) if row], "links": links,
         "website": next((link["url"] for link in links if link["kind"] == "website" and "hagglab" in link["name"].lower()), ""),
     }
