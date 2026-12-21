@@ -246,13 +246,22 @@ def _checked_prompt(prompt) -> str:
     return prompt
 
 
-def film(prompt, key) -> bytes:
-    """A video of 5 seconds without sound, as MP4. `key` is the user's own: this costs them about 5 cents."""
+MAX_SECONDS = 10                    # of a video with sound: every second costs the user 2 cents
+
+
+def film(prompt, key, sound=False, seconds=5) -> bytes:
+    """
+    A video as MP4. `key` is the user's own. The cheap model makes 5 seconds in 480p without sound for 5 cents; with
+    `sound`, or for more seconds, the other one makes 720p with sound for 2 cents a second.
+    """
     prompt = _checked_prompt(prompt)
-    model = llm_registry.media_models("video")[0][1]
+    silent, loud = (model for _, model in llm_registry.media_models("video")[:2])
+    model, body = silent, {"size": "832*480", "duration": 5}
+    if sound or seconds > 5:
+        model, body = loud, {"resolution": "720p", "duration": max(3, min(seconds, MAX_SECONDS)), "save_audio": True}
     started = time.monotonic()
     try:
-        data = _wavespeed(key, model, {"prompt": prompt, "size": "832*480", "duration": 5}, 150)
+        data = _wavespeed(key, model, {"prompt": prompt, **body}, 150)
         if media_type(data) != "video/mp4":
             raise _Failed("no video came back")
     except Exception as e:

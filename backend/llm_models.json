@@ -24,7 +24,8 @@
       ["wavespeed", "wavespeed-ai/flux-schnell"]
     ],
     "video": [
-      ["wavespeed", "wavespeed-ai/wan-2.2/t2v-480p-ultra-fast"]
+      ["wavespeed", "wavespeed-ai/wan-2.2/t2v-480p-ultra-fast"],
+      ["wavespeed", "pruna-ai/p-video/text-to-video"]
     ],
     "voice": [
       ["gemini", "gemini-3.8-flash-lite-tts"],

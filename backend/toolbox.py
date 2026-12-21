@@ -27,7 +27,7 @@ from backend import mcp_servers, skill_files, trace
 from backend.connectors import CONNECTORS, NeedsToken
 from backend.mcp_client import McpAuthError, McpError
 from backend.make_files import how_to_hand_over, skill_makes, wanted
-from backend.media_router import MediaError
+from backend.media_router import MAX_SECONDS, MediaError
 from backend.search_router import asks_for_search, evidence_prompt, get_search_queries, with_router, without_requests
 
 logger = logging.getLogger(__name__)
@@ -35,6 +35,9 @@ logger = logging.getLogger(__name__)
 MAX_ROUNDS = 3                  # how often the AI may look things up for one message
 MAX_PER_ROUND = 4
 MAX_FORCED = 3
+_SOUND = re.compile(r"\b(?:audio|sounds?|music|speech|speaks?|speaking|talks?|talking|says?|saying|voice|narrat\w+|dialogues?|sings?|singing)\b", re.IGNORECASE)
+_NO_SOUND = re.compile(r"\b(?:no|without(?: any)?|mute[d]?|silent)\s*(?:audio|sound|music|voice)?\b", re.IGNORECASE)
+_SECONDS = re.compile(r"\b(\d{1,3})[\s-]*(?:s|secs?|seconds?)\b", re.IGNORECASE)
 MAX_MADE = {"image": 2, "video": 1, "voice": 2}      # for one message: free pictures are shared by everybody, a video costs the user money
 _CACHE_SECONDS = 600            # spares the free limits when the same thing is asked again
 _MAX_CHARS = 8000               # per lookup, and
@@ -65,6 +68,13 @@ def split_mentions(text, names=CONNECTORS):
         return [], text
     rest = _MENTION.sub(lambda m: "" if m.group(1).lower() in ids else m.group(), text)
     return ids[:MAX_FORCED], re.sub(r"[ \t]{2,}", " ", rest).strip()
+
+
+def _video_facts(sound, seconds):
+    """What media_router.film makes for this wish."""
+    if sound or seconds > 5:
+        return f"{max(3, min(seconds, MAX_SECONDS))} seconds long, 720p and with sound"
+    return "5 seconds long, 480p and without sound"
 
 
 def _same_place(a, b):
@@ -124,7 +134,7 @@ class Toolbox:
                 "answer: your memory is out of date. A connector that fits always comes before a plain web search.\n"
                 + "\n".join(f"- @{c.id} <{c.usage}>: {c.description}" for c in self._listed))
         if "video" in self._tools and "video" not in self._allowed:
-            parts.append("VIDEO: Heros can make short videos (5 seconds, 480p, no sound) once the user connects their own WaveSpeed key at 'Video' in "
+            parts.append("VIDEO: Heros can make short videos (up to 10 seconds, also with sound) once the user connects their own WaveSpeed key at 'Video' in "
                          f"{_SETTINGS}. When they ask you to make a video, tell them that in one or two sentences, and offer a picture instead.")
         skills = sorted((s for s in self._skills.values() if s.auto and self._fits(s)), key=self._is_built_in)
         if self.skill:                          # what may still be added is the user's own knowledge, or the file
@@ -426,6 +436,7 @@ class Toolbox:
         text = text or self.user_text
         # A script is spoken as it is. AIs shorten long ones, so for an earlier message its own text is used
         text = self._earlier(text) if what == "voice" else self._without_name(text)
+        wish = self._video_wish(text)
         step = self._start(what, tool.name, text, tool.icon)
         try:
             # Several start at the same moment, so each one looks at its own place in the row
@@ -435,7 +446,7 @@ class Toolbox:
                 raise MediaError(f"Connect your own WaveSpeed key at 'Video' in {_SETTINGS} to make videos.")
             if what == "voice" and "voice" not in self.forced and text.lower().split() == self.user_text.lower().split():
                 raise MediaError("It is not clear which text to speak. Please paste the words, or say which message you mean.")
-            data = (self._film(text, self.tokens["video"]) if what == "video" else self._say(text) if what == "voice"
+            data = (self._film(text, self.tokens["video"], *wish) if what == "video" else self._say(text) if what == "voice"
                     else self._draw(text))
         except MediaError as e:
             self._finish(step, "failed", str(e))
@@ -443,13 +454,21 @@ class Toolbox:
             return ""
         self.pictures.append({"prompt": text, "data": data})
         self._finish(step, "done", f"The {name} is in the reply.")
-        limits = ("The video is always 5 seconds long, 480p and without sound. If the user asked for a longer or sharper one, or for "
-                  "sound, add one short sentence that says what they got instead. ") if what == "video" else ""
+        limits = (f"The video is {_video_facts(*wish)}. If the user asked for something else (longer, sharper, or with sound), add one "
+                  "short sentence that says what they got instead. ") if what == "video" else ""
         self._drawn.append(
             f"\n\n[Heros already made this {name} for the user: {text}\nThe page shows it above your reply. About the {name}, write one "
             f"short friendly sentence, nothing more. {limits}Write no image, link, code, prompt or file, and never say that you cannot make "
             "pictures, videos or voices. You have not seen or heard it, so do not claim details. Answer anything else the user asked as usual.]")
         return ""
+
+    def _video_wish(self, text):
+        """(with sound, seconds). What the user wrote counts first: a longer video costs them more."""
+        def sound(t):
+            return bool(_SOUND.search(_NO_SOUND.sub("", t))) and not _NO_SOUND.search(t)
+        seconds = _SECONDS.search(self.user_text) or _SECONDS.search(text)
+        no = _NO_SOUND.search(self.user_text)
+        return not no and (sound(self.user_text) or text.lower().startswith("with sound")), int(seconds[1]) if seconds else 5
 
     def _earlier(self, text):
         said = re.match(r"\W*LAST_(MESSAGE|REPLY)\b", text, re.IGNORECASE)

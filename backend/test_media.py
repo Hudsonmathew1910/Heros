@@ -144,9 +144,9 @@ class PictureTests(SimpleTestCase):
 class VideoTests(SimpleTestCase):
     MP4 = b"\0\0\0\x20ftypisom" + b"\0" * 50
 
-    def film(self, *answers, prompt="a boat"):
+    def film(self, *answers, prompt="a boat", **more):
         with patch(ASK, side_effect=list(answers)) as self.ask, patch("backend.media_router.time.sleep"):
-            return media_router.film(prompt, "mine")
+            return media_router.film(prompt, "mine", **more)
 
     def test_made_with_the_users_key_only(self):
         states = [answer(body={"data": {"id": "j"}}), answer(body={"data": {"status": "processing"}}),
@@ -154,6 +154,15 @@ class VideoTests(SimpleTestCase):
         self.assertEqual(self.film(*states), self.MP4)
         sent = [c.kwargs["headers"].get("Authorization") for c in self.ask.call_args_list]
         self.assertEqual(sent, ["Bearer mine"] * 3 + [None])        # the file's address never gets the key
+
+    def test_sound_or_more_seconds_use_the_other_model(self):
+        done = [answer(body={"data": {"id": "j"}}), answer(body={"data": {"status": "completed", "outputs": ["https://cdn.example/v.mp4"]}}),
+                answer(content=self.MP4)]
+        for more, name, seconds in (({}, "wan", 5), ({"sound": True}, "p-video", 5), ({"seconds": 60}, "p-video", 10)):
+            self.film(*done, **more)
+            start = self.ask.call_args_list[0]
+            self.assertIn(name, start.args[1])
+            self.assertEqual((start.kwargs["json"]["duration"], start.kwargs["json"].get("save_audio", False)), (seconds, name == "p-video"))
 
     def test_problems_are_explained(self):
         self.assertRaisesMessage(MediaError, "refused your key", self.film, answer(401))
@@ -204,7 +213,15 @@ class ToolboxTests(SimpleTestCase):
         self.assertIn("- @video", tools.with_router("make a video"))
         tools.run(["@video a boat", "@video a car"])                # each one costs money: one per message
         self.assertEqual((film.call_count, film.call_args.args[1], len(tools.pictures)), (1, "mine", 1))
-        self.assertIn("always 5 seconds long, 480p and without sound", "".join(tools._drawn))
+        self.assertIn("is 5 seconds long, 480p and without sound", "".join(tools._drawn))
+
+    def test_what_kind_of_video_the_user_wants(self):
+        for asked, line, wish in (("video of a boat", "a boat", (False, 5)), ("a 10-second video", "a boat", (False, 10)),
+                                  ("video with audio of a dog", "a dog", (True, 5)), ("8 sec clip with music", "x, 3 seconds", (True, 8)),
+                                  ("make it again", "with sound: a dog barks", (True, 5)),
+                                  ("video of a dog without sound", "with sound: a dog", (False, 5)),
+                                  ("a silent video of a singer", "a singer", (False, 5))):
+            self.assertEqual(Toolbox(user_text=asked)._video_wish(line), wish, asked)
 
     def test_a_voice_over_speaks_the_exact_words(self):
         say, prompts = MagicMock(return_value=b"MP3"), []

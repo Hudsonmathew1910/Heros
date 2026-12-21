@@ -607,11 +607,12 @@ CONNECTORS = {c.id: c for c in (
               "a full description in English of a NEW picture to make: subject, setting, style, colours, light. The only way to "
               "make a picture, so use it whenever the user asks you to draw, paint, design or generate one, or to change one you "
               "made (then describe the whole changed picture). Not for charts, diagrams, code or finding existing photos", None),
-    Connector("video", "Video", "fa-solid fa-film", "Makes a 5-second video from a description, with your own WaveSpeed credit (about $0.05 each)",
-              "a full description in English of a NEW 5-second video: subject, movement, setting, style, camera. The only way to make "
-              "a video. It costs the user money, so use it once, and only when they clearly ask for a video, clip or animation", None,
+    Connector("video", "Video", "fa-solid fa-film", "Makes a short video with your own WaveSpeed credit: 5 seconds without sound ($0.05), or up to 10 seconds with sound ($0.02 a second)",
+              "a full description in English of a NEW video: subject, movement, setting, style, camera. When the user wants sound, music "
+              "or speech, start with 'with sound:' and also describe what is heard, with spoken words in quotes. When they name a "
+              "length, write it in, like '8 seconds' (10 at most). The only way to make a video. It costs the user money, so use it once, and only when they clearly ask for a video, clip or animation", None,
               account="required", check_url="https://api.wavespeed.ai/api/v3/balance", token_url="https://wavespeed.ai/accesskey",
-              token_help="Create an access key at WaveSpeed. Each video uses about $0.05 of your own credit there."),
+              token_help="Create an access key at WaveSpeed. A video uses $0.05 of your own credit there, or $0.02 a second with sound."),
     Connector("voice", "Voice", "fa-solid fa-microphone-lines", "Turns a text into a voice-over you can play and download",
               "ONLY the exact words to speak, complete, on one line, without stage "
               "directions or quotes. When the user names a language ('in Tamil'), translate the words into it first and write them in its "
