@@ -16,7 +16,14 @@ body.page-landing { background: var(--bg); overflow-x: hidden; }
 .reveal.slide-right { transform: translateX(24px); }
 .reveal.scale { transform: scale(0.97); }
 .reveal.active { opacity: 1; transform: none; }
-@media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; } }
+/* The visitor's system asks for less motion: the same parts fade in, but nothing slides or grows.
+   !important also wins over the rule in base.css that cuts every transition short */
+@media (prefers-reduced-motion: reduce) {
+  .page-landing .reveal { transform: none !important; transition: opacity 0.8s var(--ease) !important; }
+  .page-landing :is(.chain-node, .chain-node .ic, .tab, .nav) { transition-duration: 0.3s !important; }
+  .page-landing .faq-content-inner { opacity: 0; transition: opacity 0.4s !important; }
+  .page-landing .faq-item.open .faq-content-inner { opacity: 1; }
+}
 
 /* ── Nav ───────────────────────────────────────────────────── */
 .nav {
@@ -125,7 +132,7 @@ body.page-landing { background: var(--bg); overflow-x: hidden; }
 
 .grid-features { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .grid-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.fcard { padding: 24px; border-radius: var(--radius-xl); border: 1px solid var(--border); background: var(--surface); transition: border-color var(--dur), transform var(--dur), box-shadow var(--dur); }
+.fcard { padding: 24px; border-radius: var(--radius-xl); border: 1px solid var(--border); background: var(--surface); transition: opacity 0.7s var(--ease), border-color var(--dur), transform var(--dur), box-shadow var(--dur); }
 .fcard:hover { border-color: var(--border-strong); box-shadow: var(--shadow); }
 .fcard .ic { width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--primary); color: var(--on-primary); margin-bottom: 18px; }
 .fcard h3 { font-size: var(--fs-lg); font-weight: 600; letter-spacing: -0.01em; }
