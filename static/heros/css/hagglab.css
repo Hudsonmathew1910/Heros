@@ -3,7 +3,9 @@
 .page-lab .container { max-width: 960px; }
 
 .lab-top { padding-top: 96px; padding-bottom: 40px; }
-.lab-top h1 { font-family: var(--font-serif); font-weight: 400; font-size: clamp(3.4rem, 11vw, 7rem); letter-spacing: -0.045em; line-height: 0.95; margin: 0; color: var(--text); }
+/* The logo with its name: sizes and gap as in the original logo file */
+.lab-top h1 { font-family: var(--font-sans); font-weight: 600; font-size: clamp(2.6rem, 10vw, 6rem); letter-spacing: -0.02em; line-height: 1.5; margin: 0; color: var(--text); white-space: nowrap; }
+.lab-top .hagglab-mark { height: 1.5em; vertical-align: -0.5em; margin-right: 0.52em; }
 .lab-lede { font-size: var(--fs-lg); line-height: 1.6; color: var(--text-2); margin: 26px 0 0; max-width: 56ch; }
 .lab-idea { font-family: var(--font-serif); font-size: clamp(1.3rem, 2.6vw, 1.75rem); line-height: 1.4; color: var(--accent); margin: 26px 0 0; max-width: 36ch; text-wrap: balance; }
 .lab-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 34px; }

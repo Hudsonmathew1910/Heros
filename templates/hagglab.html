@@ -6,6 +6,8 @@
 {% block description %}HaggLab is the software and AI studio that makes Heros. It was founded by Hudson Mathew.{% endblock %}
 {% block body_class %}page-landing page-lab{% endblock %}
 
+{% block icons %}<link rel="icon" type="image/svg+xml" href="{% static 'images/hagglab-icon.svg' %}" />{% endblock %}
+
 {% block head %}
   <link rel="stylesheet" href="{% static 'heros/css/landing.css' %}" />
   <link rel="stylesheet" href="{% static 'heros/css/hagglab.css' %}" />
@@ -28,7 +30,7 @@
 
   <main>
     <header class="lab-top container">
-      <h1>HaggLab</h1>
+      <h1>{% include "partials/hagglab_mark.html" %}HaggLab</h1>
       <p class="lab-lede">{{ lab.type|default:"Software and AI studio" }}{% if lab.founder %}, founded by {{ lab.founder }}{% endif %}. We make Heros.</p>
       {% if lab.idea %}<p class="lab-idea">{{ lab.idea }}</p>{% endif %}
       <div class="lab-actions">

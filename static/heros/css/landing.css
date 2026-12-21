@@ -411,3 +411,10 @@ body.page-landing { background: var(--bg); overflow-x: hidden; }
   .doc-overview, .doc-block { padding: 22px; }
   .faq-content-inner { padding-right: 4px; }
 }
+
+/* HaggLab logo (partials/hagglab_mark.html), also on the HaggLab page */
+.hagglab-mark { height: 64px; aspect-ratio: 500 / 556; fill: #0f1a1b; }
+.hagglab-dot { fill: #117468; }
+:root[data-theme="dark"] .hagglab-mark { fill: #edf1f0; }
+:root[data-theme="dark"] .hagglab-dot { fill: #6cd6c4; }
+.section-head .hagglab-mark { display: block; margin: 4px 0 20px; }
