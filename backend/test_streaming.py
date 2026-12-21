@@ -38,6 +38,19 @@ class ReplyStreamTests(SimpleTestCase):
             self.assertEqual(a.finish(), "SEARCH_REQUIRED: gold price")
         self.assertEqual(self.events, [])
 
+    def test_a_maker_without_the_keyword_is_not_shown_either(self):
+        with self.stream.attempt() as a:
+            for piece in ("@vo", "ice Hello", " there.\n\nBye."):
+                a.add(piece)
+            a.finish()
+        self.assertEqual(self.events, [])
+        self.stream.new_round()
+        with self.stream.attempt() as a:
+            a.add("@sam")
+            a.add(" hi")
+            a.finish()
+        self.assertEqual("".join(self.events), "@sam hi")
+
     def test_normal_text_is_shown_at_once(self):
         with self.stream.attempt() as a:
             a.add("Se")

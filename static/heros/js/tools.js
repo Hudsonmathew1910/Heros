@@ -134,7 +134,7 @@ function toolMenuKey(e) {
 })();
 
 /* ════════ STEPS: what Heros did between a message and its reply ════════ */
-const _STEP_NAMES = { skill: 'Skill', connector: 'Connector', mcp: 'MCP', search: 'Search', memory: 'Memory' };
+const _STEP_NAMES = { skill: 'Skill', connector: 'Connector', mcp: 'MCP', search: 'Search', memory: 'Memory', picture: 'Image', video: 'Video', voice: 'Voice' };
 
 function _stepHTML(s) {
   const running = s.state === 'running';
@@ -163,7 +163,14 @@ function _stepsSummary(steps) {
   const used = [...count(['skill'], 'skill', 'skills'), ...count(['connector'], 'connector', 'connectors'),
     ...count(['mcp'], 'MCP server', 'MCP servers'), ...count(['search'], 'web search', 'web searches')];
   const memory = steps.findLast(s => s.kind === 'memory');
-  return [used.length ? `Used ${used.join(', ')}` : '', memory ? `Memory: ${memory.title.toLowerCase()}` : ''].filter(Boolean).join(' · ');
+  const made = steps.filter(s => s.kind === 'picture' && s.state === 'done').length;
+  const tried = steps.some(s => s.kind === 'picture');
+  const film = steps.find(s => s.kind === 'video');
+  const video = film ? (film.state === 'done' ? 'Made a video' : 'Could not make the video') : '';
+  const said = steps.filter(s => s.kind === 'voice');
+  const voice = said.length ? (said.some(s => s.state === 'done') ? 'Made a voice-over' : 'Could not make the voice-over') : '';
+  const picture = made ? `Made ${made > 1 ? made + ' pictures' : 'a picture'}` : tried ? 'Could not make the picture' : '';
+  return [picture, video, voice, used.length ? `Used ${used.join(', ')}` : '', memory ? `Memory: ${memory.title.toLowerCase()}` : ''].filter(Boolean).join(' · ');
 }
 
 /* The row that stands between the user's message and the reply. While Heros works every step shows; with the

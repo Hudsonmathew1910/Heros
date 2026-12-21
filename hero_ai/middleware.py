@@ -22,7 +22,9 @@ class RequestSizeLimitMiddleware:
     def __call__(self, request):
         content_length = request.META.get('CONTENT_LENGTH')
         if content_length and int(content_length) > self.max_bytes:
-            return JsonResponse({'error': 'Payload too large'}, status=413)
+            return JsonResponse({
+                'status': 'fail', 'error': 'Payload too large',
+                'message': 'The files are too big to send. Please use smaller files, or fewer at once.'}, status=413)
         return self.get_response(request)
 
 class CrossSiteRequestMiddleware:

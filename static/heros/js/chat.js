@@ -982,7 +982,8 @@ function _fileToSend(f) {
 
 /* The chat so far, without the message being sent now */
 function _historyToSend() {
-  return messages.slice(0, -1).map(m => ({ role: m.role, content: m.content, mode: m.mode, files: (m.files || []).map(_fileToSend) }));
+  return messages.slice(0, -1).map(m => ({ role: m.role, content: m.content, mode: m.mode,
+    files: (m.files || []).filter(f => f.id || (m.role === 'user' && !m.failed)).map(_fileToSend) }));
 }
 
 /* The reply came back: the files of its message are now stored with the chat */
@@ -999,7 +1000,15 @@ function _filesRow(files) {
   const box = document.createElement('div');
   box.className = 'msg-files';
   box.innerHTML = files.map(f => {
-    if (f.type?.startsWith('image/') && f.dataUrl) return `<img class="img-preview" src="${f.dataUrl}" alt="${escHtml(f.name)}"/>`;
+    const src = f.dataUrl || (f.id && f.available ? `/api/files/${f.id}` : '');
+    if (f.type === 'video/mp4' && src) return `<video class="msg-video" controls playsinline preload="metadata" src="${escHtml(src)}" aria-label="${escHtml(f.name)}"></video>`;
+    if (f.type?.startsWith('audio/') && src) {
+      return `<div class="msg-audio"><audio controls preload="metadata" src="${escHtml(src)}" aria-label="${escHtml(f.name)}"></audio>
+        <a href="${escHtml(src)}" download="${escHtml(f.name)}" title="Download ${escHtml(f.name)}" aria-label="Download ${escHtml(f.name)}"><i class="fa-solid fa-download"></i></a></div>`;
+    }
+    if (f.type?.startsWith('image/') && src) {
+      return `<a class="img-link" href="${escHtml(src)}" download="${escHtml(f.name)}" title="Download ${escHtml(f.name)}"><img class="img-preview" src="${escHtml(src)}" alt="${escHtml(f.name)}"/></a>`;
+    }
     const inside = `<span class="file-badge-icon"><i class="fa-regular fa-file-lines"></i></span><span class="file-badge-name">${escHtml(f.name)}</span>`;
     if (f.id && f.available) return `<a class="file-badge" href="/api/files/${f.id}" download title="Download ${escHtml(f.name)}">${inside}</a>`;
     return f.id ? `<div class="file-badge gone" title="No longer stored, to make room for newer files">${inside}</div>` : `<div class="file-badge">${inside}</div>`;
@@ -1113,7 +1122,8 @@ async function _dispatchMessage(text, files, editId = null) {
         dev_model: data.dev_model,
         time_taken: data.time_taken,
         web_evidence: data.web_evidence,
-        steps: data.steps
+        steps: data.steps,
+        files: data.pictures || []
       };
       messages.push(aiMsg);
       live.end(aiMsg);
@@ -1130,6 +1140,7 @@ async function _dispatchMessage(text, files, editId = null) {
         loadChatHistory();
       }
     } else {
+      userMsg.failed = true;            // its files are not sent again with every later message
       live.end();
       if (code === 401) {
         showNotification('Session expired. Please login again', 'error');
@@ -2095,21 +2106,54 @@ function toggleSendBtn() {
   $('inputBox')?.classList.toggle('has-content', hasContent);
 }
 
+const MAX_ATTACHED = 14 * 1024 * 1024;      // the server takes 20 MB, and sending makes a file a third bigger
+const MAX_PICTURE_SIDE = 2000;
+
+/* A phone photo has far more pixels than an AI looks at. Gives a smaller copy, or the file itself when it is fine. */
+async function _shrinkPicture(file) {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return file;
+  try {
+    const picture = await createImageBitmap(file);
+    const scale = Math.min(1, MAX_PICTURE_SIDE / Math.max(picture.width, picture.height));
+    if (scale === 1 && file.size < 1024 * 1024) return file;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(picture.width * scale); canvas.height = Math.round(picture.height * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(picture, 0, 0, canvas.width, canvas.height);
+    const small = await new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.88));
+    return small && small.size < file.size ? small : file;
+  } catch (e) {
+    return file;                              // the browser cannot open it: the server says what is wrong
+  }
+}
+
 function handleFiles(files) {
   if (!files?.length) return;
   if (requireLogin('File upload')) return;
   Array.from(files).forEach(file => {
     if (attachedFiles.length >= 5) { showNotification('Maximum 5 files allowed', 'warning'); return; }
     const item = { name: file.name, type: file.type, size: file.size, dataUrl: null };
-    const reader = new FileReader();
-    reader.onload = (e) => { 
-      item.dataUrl = e.target.result; 
-      renderChip(item); 
-      // trigger toggleSendBtn after file is loaded
-      toggleSendBtn();
-    };
-    reader.readAsDataURL(file);
     attachedFiles.push(item);
+    _shrinkPicture(file).then(small => {
+      if (small !== file) { item.name = file.name.replace(/\.\w+$/, '') + '.jpg'; item.type = 'image/jpeg'; }
+      item.size = small.size;
+      const total = attachedFiles.reduce((sum, f) => sum + f.size, 0);
+      if (total > MAX_ATTACHED) {
+        attachedFiles = attachedFiles.filter(f => f !== item);
+        toggleSendBtn();
+        showNotification(`${file.name}: too big. All files of a message together can have 14 MB.`, 'error', null, 7000);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        item.dataUrl = e.target.result;
+        renderChip(item);
+        // trigger toggleSendBtn after file is loaded
+        toggleSendBtn();
+      };
+      reader.readAsDataURL(small);
+    });
   });
   const fileInput = $('fileInput'); if (fileInput) fileInput.value = '';
 }
@@ -2789,7 +2833,7 @@ async function fetchTTSBuffer(text) {
     const res = await fetch('/api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: text })
+      body: JSON.stringify({ text: text, live: true })
     });
     if (!res.ok) return null;
     const arrayBuffer = await res.arrayBuffer();

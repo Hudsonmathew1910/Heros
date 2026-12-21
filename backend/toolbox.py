@@ -27,13 +27,15 @@ from backend import mcp_servers, skill_files, trace
 from backend.connectors import CONNECTORS, NeedsToken
 from backend.mcp_client import McpAuthError, McpError
 from backend.make_files import how_to_hand_over, skill_makes, wanted
-from backend.search_router import asks_for_search, evidence_prompt, get_search_queries, with_router
+from backend.media_router import MediaError
+from backend.search_router import asks_for_search, evidence_prompt, get_search_queries, with_router, without_requests
 
 logger = logging.getLogger(__name__)
 
 MAX_ROUNDS = 3                  # how often the AI may look things up for one message
 MAX_PER_ROUND = 4
 MAX_FORCED = 3
+MAX_MADE = {"image": 2, "video": 1, "voice": 2}      # for one message: free pictures are shared by everybody, a video costs the user money
 _CACHE_SECONDS = 600            # spares the free limits when the same thing is asked again
 _MAX_CHARS = 8000               # per lookup, and
 _ROUND_CHARS = 14_000           # for all lookups of one round together, to stay inside a small model's limit
@@ -53,7 +55,7 @@ LOGIN_MESSAGE = (
 # The skill that makes each kind of file. The others, such as .md, need none.
 _FILE_SKILLS = {"docx": "docx", "pdf": "pdf", "xlsx": "xlsx", "pptx": "pptx", "html": "web-page"}
 
-_LABELS = {"skill": "SKILL", "connector": "CONNECTOR", "mcp": "MCP SERVER", "search": "WEB SEARCH"}
+_LABELS = {"skill": "SKILL", "connector": "CONNECTOR", "mcp": "MCP SERVER", "search": "WEB SEARCH", "picture": "PICTURE", "video": "VIDEO", "voice": "VOICE"}
 
 
 def split_mentions(text, names=CONNECTORS):
@@ -72,10 +74,11 @@ def _same_place(a, b):
 
 class Toolbox:
     def __init__(self, connectors=False, tokens=None, servers=(), skills=None, skill=None, forced=(), user_text="",
-                 ask=None, on_step=None, can_search=True, rounds=MAX_ROUNDS):
+                 ask=None, on_step=None, can_search=True, rounds=MAX_ROUNDS, draw=None, film=None, say=None):
         self.tokens = tokens or {}
         self.user_text = user_text              # the message without @names and skill instructions
         self.known = []                         # what the user told Heros before about the subject of this message
+        self.history = []                       # the earlier messages, for a voice-over of one of them
         self.user_name = ""                     # never goes into a web search by itself
         self.skill = skill                      # the skill in use: typed with /, or picked by the AI
         self.steps = []                         # what was done, for the page
@@ -84,17 +87,22 @@ class Toolbox:
         self._why = ""                 # who decided to use a tool, for the console
         self.can_search = can_search            # guests cannot
         self._rounds = rounds
+        self._draw = draw                       # makes a picture from a description; None = not possible here
+        self._film = film                       # the same for a video, with the user's key
+        self._say = say                         # makes a voice file from a text
+        self.pictures = []                      # what was made, videos and voices too: {"prompt", "data"}
+        self._drawn = []                        # what the AI has to know about them
         self._ask = ask                         # a short AI call that the page does not see
         self._on_step = on_step or (lambda step: None)
         self._lock = threading.Lock()
         self._started = {}                      # step id: when it started
         self._skills = skills or {}
-        self._tools = dict(CONNECTORS)
-        self._tools.update((s.id, s) for s in servers)
-        self.forced = [i for i in forced if i in self._tools]
-        self._listed = [c for c in CONNECTORS.values()
+        self._tools = {i: c for i, c in CONNECTORS.items() if {"image": draw, "video": film, "voice": say}.get(i, True)}
+        self._listed = [c for c in self._tools.values()
                         if connectors and (c.account != "required" or c.id in self.tokens)]
         self._listed += servers
+        self._tools.update((s.id, s) for s in servers)
+        self.forced = [i for i in forced if i in self._tools]
         self._allowed = {c.id for c in self._listed} | set(self.forced)
         self._read_private = False
         self.file = wanted(user_text) if self._skills else ""       # the kind of file the user asks for
@@ -115,6 +123,9 @@ class Toolbox:
                 "question is about a product, library or subject named in this list, use that connector even if you know the "
                 "answer: your memory is out of date. A connector that fits always comes before a plain web search.\n"
                 + "\n".join(f"- @{c.id} <{c.usage}>: {c.description}" for c in self._listed))
+        if "video" in self._tools and "video" not in self._allowed:
+            parts.append("VIDEO: Heros can make short videos (5 seconds, 480p, no sound) once the user connects their own WaveSpeed key at 'Video' in "
+                         f"{_SETTINGS}. When they ask you to make a video, tell them that in one or two sentences, and offer a picture instead.")
         skills = sorted((s for s in self._skills.values() if s.auto and self._fits(s)), key=self._is_built_in)
         if self.skill:                          # what may still be added is the user's own knowledge, or the file
             skills = [s for s in skills if not self._is_built_in(s)]
@@ -185,7 +196,8 @@ class Toolbox:
                 "even if you know the answer. Output ONLY one line for each service, exactly like "
                 "'SEARCH_REQUIRED: @name input'. Work the input out from the message and the conversation. These services "
                 "match words, so never copy a whole question: give the shortest input that names the subject, e.g. "
-                "'black holes' for 'can you explain how black holes form?':\n"
+                "'black holes' for 'can you explain how black holes form?'"
+                + (". Only @image, @video and @voice are different: they need the full description or text" if MAX_MADE.keys() & set(self.forced) else "") + ":\n"
                 f"{listing}"))
         if not self.skill and not _RESEARCH.search(text):
             skill = skill_files.find_triggered(self._skills, text)
@@ -211,10 +223,10 @@ class Toolbox:
     def _prompt(self, text, note, may_ask):
         if self.skill and (self._paired or "<skill>" not in text):
             text = skill_files.apply(self.skill, self.user_text if "<skill>" in text else text)
-        text = f"{text}{self._known_note()}{self._file_note()}"
+        text = f"{text}{self._known_note()}{self._file_note()}{''.join(self._drawn)}"
         if self.evidence:
             prompt = evidence_prompt(text, self.evidence, note)
-        elif self.steps and any(s["kind"] != "skill" for s in self.steps):
+        elif self.steps and any(s["kind"] not in ("skill", "picture", "video", "voice") for s in self.steps):
             prompt = (f"{text}\n\n[A lookup for this found nothing. Answer from your own knowledge, and "
                       f"say briefly that you could not confirm it online if it may have changed recently.]\n\n{note}").strip()
         else:
@@ -277,6 +289,13 @@ class Toolbox:
             queries = get_search_queries(response)
             if not queries:
                 return response
+            # What was made is not made again: some AIs repeat the request when they should only write the reply
+            made = tuple(f"@{t}" for t, kind in (("image", "picture"), ("video", "video"), ("voice", "voice"))
+                         if any(s["kind"] == kind for s in self.steps))
+            if made:
+                queries = [q for q in queries if not q.lower().startswith(made)]
+                if not queries:
+                    return without_requests(response) or ("Here it is!" if self.pictures else "Sorry, that could not be made just now.")
             if not may_ask:
                 break
         return "I looked things up but could not put an answer together. Please try again, or ask in a more specific way."
@@ -312,6 +331,8 @@ class Toolbox:
         self._asked += jobs
         with ThreadPoolExecutor(max_workers=MAX_PER_ROUND) as pool:
             parts = [p for p in pool.map(trace.carry(lambda job: self._look_up(*job)), jobs) if p]
+        if not parts:
+            return ""
         # Each part keeps its share of the round; a long one (a repository's code) may use what short ones leave
         budget = max([_ROUND_CHARS] + [len(p) for p in parts if len(p) > _MAX_CHARS])
         share = budget // len(parts)
@@ -349,6 +370,8 @@ class Toolbox:
     def _look_up(self, tool, text) -> str:
         if not tool:
             return self._search(text)
+        if tool.id in MAX_MADE and tool is CONNECTORS[tool.id]:
+            return self._picture(tool, text)
         is_mcp = isinstance(tool, mcp_servers.McpServer)
         step = self._start("mcp" if is_mcp else "connector", tool.name, text, tool.icon)
         token = self.tokens.get(tool.id) if not is_mcp and tool.needs_token(text) else ""
@@ -395,6 +418,46 @@ class Toolbox:
         personal = private or getattr(tool, "account", "") == "required" or re.match(r"\s*my\b", text, re.IGNORECASE)
         evidence = self._search(text) if text and not personal else ""
         return evidence or f"=== {tool.name} ===\nTitle: {tool.name}\nContent:\n{tool.name} {problem}."
+
+    def _picture(self, tool, text) -> str:
+        """Make a picture, a video or a voice file. It goes to the page by itself; the AI only hears that it is there."""
+        what = "picture" if tool.id == "image" else tool.id
+        name = "voice-over" if what == "voice" else what
+        text = text or self.user_text
+        # A script is spoken as it is. AIs shorten long ones, so for an earlier message its own text is used
+        text = self._earlier(text) if what == "voice" else self._without_name(text)
+        step = self._start(what, tool.name, text, tool.icon)
+        try:
+            # Several start at the same moment, so each one looks at its own place in the row
+            if sum(s["kind"] == what for s in self.steps[:step["id"] + 1]) > MAX_MADE[tool.id]:
+                raise MediaError(f"Heros makes at most {MAX_MADE[tool.id]} {name}(s) for one message.")
+            if what == "video" and not self.tokens.get("video"):
+                raise MediaError(f"Connect your own WaveSpeed key at 'Video' in {_SETTINGS} to make videos.")
+            if what == "voice" and "voice" not in self.forced and text.lower().split() == self.user_text.lower().split():
+                raise MediaError("It is not clear which text to speak. Please paste the words, or say which message you mean.")
+            data = (self._film(text, self.tokens["video"]) if what == "video" else self._say(text) if what == "voice"
+                    else self._draw(text))
+        except MediaError as e:
+            self._finish(step, "failed", str(e))
+            self._drawn.append(f"\n\n[The {name} could NOT be made. Tell the user why: {e} Do not make it in another way.]")
+            return ""
+        self.pictures.append({"prompt": text, "data": data})
+        self._finish(step, "done", f"The {name} is in the reply.")
+        limits = ("The video is always 5 seconds long, 480p and without sound. If the user asked for a longer or sharper one, or for "
+                  "sound, add one short sentence that says what they got instead. ") if what == "video" else ""
+        self._drawn.append(
+            f"\n\n[Heros already made this {name} for the user: {text}\nThe page shows it above your reply. About the {name}, write one "
+            f"short friendly sentence, nothing more. {limits}Write no image, link, code, prompt or file, and never say that you cannot make "
+            "pictures, videos or voices. You have not seen or heard it, so do not claim details. Answer anything else the user asked as usual.]")
+        return ""
+
+    def _earlier(self, text):
+        said = re.match(r"\W*LAST_(MESSAGE|REPLY)\b", text, re.IGNORECASE)
+        if not said:
+            return text
+        role = "user" if said[1].upper() == "MESSAGE" else "assistant"
+        found = next((m["content"] for m in reversed(self.history) if m.get("role") == role and m.get("content")), "")
+        return " ".join(re.sub(r"[*#`]+", "", found).split())
 
     def _without_name(self, query):
         """The user's own name is private, unless they typed it now. "Sam Altman" stays when the user is called Sam."""

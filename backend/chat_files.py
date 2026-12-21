@@ -2,7 +2,8 @@
 backend/chat_files.py
 ---------------------
 Files that users upload in a chat. They are kept with their message (compressed and encrypted, in our own database),
-so they are still there after a page reload and Heros can still read them in later messages.
+so they are still there after a page reload and Heros can still read them in later messages. The pictures that Heros
+makes (`made`) are kept in the same way, with the reply.
 
 Once a file is saved the page only sends its id. Files that the AI writes are not here: those are text inside the
 reply (see make_files.py).
@@ -21,6 +22,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db.models import BooleanField, ExpressionWrapper, Q, Sum
 
+from backend import media_router
 from backend.models import ChatFile
 
 logger = logging.getLogger(__name__)
@@ -90,7 +92,7 @@ def keep(user, chat_id, files) -> list[dict]:
     Save the files of a message. `files` is what the message has now, so after an edit the others are deleted.
     Returns the files for the page in the same order; one that was not kept has no id.
     """
-    here = set(ChatFile.objects.filter(chat_id=chat_id).values_list("id", flat=True))
+    here = set(ChatFile.objects.filter(chat_id=chat_id, made=False).values_list("id", flat=True))
     out, used = [], set()
     for f in files[:10]:
         data, file_id = _bytes_of(f), _id(f)
@@ -109,6 +111,16 @@ def keep(user, chat_id, files) -> list[dict]:
     return out
 
 
+def keep_pictures(user, chat_id, pictures):
+    """Save what Heros drew for a reply. The description is its text, so "make it blue" works in the next message."""
+    for p in pictures:
+        packed = _pack(p["data"])
+        ChatFile.objects.create(id=p["id"], user=user, chat_id=chat_id, name=p["name"], mime=p["type"], size=len(p["data"]),
+                                data=packed, stored=len(packed), text=p["prompt"], made=True)
+    if pictures:
+        _make_room(user)
+
+
 def _make_room(user):
     """Drop the content of the oldest files. Their text stays, if a later question already needed it."""
     mine = ChatFile.objects.filter(user=user, stored__gt=0)
@@ -122,10 +134,10 @@ def _make_room(user):
             return
 
 
-def of_chats(chat_ids) -> dict:
-    """{message id: its files}, for showing a saved chat."""
+def of_chats(chat_ids, made=False) -> dict:
+    """{message id: its files}, for showing a saved chat. With `made`, the pictures of the replies."""
     out = {}
-    rows = ChatFile.objects.filter(chat_id__in=chat_ids).order_by("created_at").annotate(
+    rows = ChatFile.objects.filter(chat_id__in=chat_ids, made=made).order_by("created_at").annotate(
         available=ExpressionWrapper(Q(stored__gt=0), output_field=BooleanField()))
     for r in rows.values("id", "chat_id", "name", "mime", "available"):
         out.setdefault(r["chat_id"], []).append(
@@ -139,6 +151,8 @@ def _extract(name, data) -> str:
     """The text of a file. A scanned PDF has none."""
     from backend.handle_file import FileHandler
     ext = os.path.splitext(name)[1].lower()
+    if data and FileHandler.TYPES.get(ext) == "picture":
+        return media_router.see(data)       # an error goes on: the text must not be saved as empty
     if not data or ext not in _TYPES:
         return ""
     key = "file_text_" + hashlib.sha256(data).hexdigest()
@@ -179,6 +193,11 @@ def in_history(user, history) -> list[dict]:
         for f in files_of(message):
             row = rows.get(_id(f))
             name = row.name if row else str(f.get("name") or "file")[:200]
+            if message.get("role") == "assistant":
+                if row and row.made:
+                    what = {"video": "video", "audio": "voice-over"}.get(row.mime.split("/")[0], "picture")
+                    parts.append(f"[You made a {what} here: {row.text}]")
+                continue
             try:
                 text = _text_of(f, row)
             except Exception as e:

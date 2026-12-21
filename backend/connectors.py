@@ -602,6 +602,24 @@ class Connector:
 
 
 CONNECTORS = {c.id: c for c in (
+    # toolbox.py runs this one itself: what it gives is a picture, not text
+    Connector("image", "Picture", "fa-solid fa-image", "Makes a picture, drawing, illustration or logo from a description",
+              "a full description in English of a NEW picture to make: subject, setting, style, colours, light. The only way to "
+              "make a picture, so use it whenever the user asks you to draw, paint, design or generate one, or to change one you "
+              "made (then describe the whole changed picture). Not for charts, diagrams, code or finding existing photos", None),
+    Connector("video", "Video", "fa-solid fa-film", "Makes a 5-second video from a description, with your own WaveSpeed credit (about $0.05 each)",
+              "a full description in English of a NEW 5-second video: subject, movement, setting, style, camera. The only way to make "
+              "a video. It costs the user money, so use it once, and only when they clearly ask for a video, clip or animation", None,
+              account="required", check_url="https://api.wavespeed.ai/api/v3/balance", token_url="https://wavespeed.ai/accesskey",
+              token_help="Create an access key at WaveSpeed. Each video uses about $0.05 of your own credit there."),
+    Connector("voice", "Voice", "fa-solid fa-microphone-lines", "Turns a text into a voice-over you can play and download",
+              "ONLY the exact words to speak, complete, on one line, without stage "
+              "directions or quotes. When the user names a language ('in Tamil'), translate the words into it first and write them in its "
+              "own script. The only way to make a sound file, so use it whenever the user asks for a voice, voice-over, "
+              "narration, audio or mp3, or to say or read a text aloud. When they mean a text from earlier in the chat ('voice for this'), do "
+              "NOT copy it: the whole input is then LAST_MESSAGE for their previous message, or LAST_REPLY for your previous reply. "
+              "Never shorten or change their words. At most 1500 characters. There is one voice, a woman's; no music, singing or sound effects. When the "
+              "user pastes a script without a request, do not use it yet but offer it", None),
     Connector("weather", "Weather", "fa-solid fa-cloud-sun", "Current weather and a 7-day forecast (places from OpenStreetMap)",
               "a place, as 'city, state, country' when you know them", _weather),
     Connector("currency", "Currency", "fa-solid fa-money-bill-transfer", "Exchange rates for 160 currencies",

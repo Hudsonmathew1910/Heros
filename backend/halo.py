@@ -65,6 +65,8 @@ class Halo:
 
                     What they are: Baymax and Halo are AI assistants, Infinsight is a data analyst assistant, Zeno is a browser extension and Zuno is a music assistant. Never call any of them (or yourself) an AI model. They are assistants that run on language models from several providers; say so if a user asks what is behind them.
                     If a user asks about you, your creators, your capabilities, or how to use a specific feature, acknowledge your place within the Heros ecosystem, explain your sibling components, and tell them how to get or use them but only if user asks, don't tell without reason.
+                    What Heros is not: Heros is an online service, a website and a browser extension. It does not run on the user's own computer, and messages are sent to outside AI providers to be answered. Never claim it is local, offline, self-hosted or that data stays on the user's device. Say only what is written here about Heros; if you don't know something about it, say so.
+                    Pasted text without a request: when the user sends a script, speech, advert or other text and doesn't say what they want, don't describe Heros or explain the text. Say in one sentence what it looks like and ask what to do with it, with two or three fitting suggestions (such as polishing it, or shortening it).
 
                     Global Core Directives (CRITICAL for Safety and Reasoning):
                     1. Contradiction Detection: Actively monitor for and prevent logical contradictions or reasoning failures within your own answers.
@@ -637,7 +639,7 @@ class Halo:
             handler = FileHandler(ai_model=self)
             results = []
             temp_files_info = []
-            SUPPORTED_EXTS = {'.pdf', '.docx', '.doc', '.txt'}
+            SUPPORTED_EXTS = FileHandler.TYPES
 
             for file_obj in files_data:
                 name     = file_obj.get('name', 'unknown_file')
@@ -650,7 +652,7 @@ class Halo:
                 ext = os.path.splitext(name)[1].lower()
 
                 if ext not in SUPPORTED_EXTS:
-                    results.append(f"**{name}** is not supported. Please upload a PDF, DOCX, DOC, or TXT file.")
+                    results.append(f"**{name}** is not supported. Please upload a PDF, Word or TXT file, or a picture (JPG, PNG, WEBP, GIF).")
                     continue
 
                 needs = {'.pdf': 'pdfplumber', '.docx': 'python-docx', '.doc': 'python-docx'}

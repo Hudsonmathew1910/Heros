@@ -51,6 +51,9 @@ _EXPLICIT_SEARCH = re.compile(
     r"today'?s\s+(?:news|weather|price|match|score))\b", re.IGNORECASE)
 
 _REQUEST = re.compile(r"^\W*SEARCH_REQUIRED:\s*(.+)", re.IGNORECASE | re.MULTILINE)
+# AIs sometimes forget the keyword for the tools that make something, and break a script to speak into lines
+_BARE = re.compile(r"\A[^\w@]*(?=@(?:image|video|voice)[:\s])", re.IGNORECASE)
+_SCRIPT = re.compile(r"(^\W*SEARCH_REQUIRED:\W*@voice\b)(.*?)(?=^\W*SEARCH_REQUIRED:|\Z)", re.IGNORECASE | re.MULTILINE | re.DOTALL)
 
 GROUNDING_RULES = """HOW TO USE THE WEB RESULTS:
 1. First check that the results are about what the user actually asked. Search engines often return pages
@@ -89,8 +92,15 @@ def asks_for_search(text: str) -> bool:
 
 def get_search_queries(response: str | None) -> list[str]:
     """Every query of a SEARCH_REQUIRED reply. Empty when the reply is a normal answer."""
-    queries = (q.strip().strip("[]\"'`* ").strip() for q in _REQUEST.findall(response or ""))
+    response = _BARE.sub("SEARCH_REQUIRED: ", response or "")
+    response = _SCRIPT.sub(lambda m: f"{m[1]} {' '.join(m[2].split())}\n", response)
+    queries = (q.strip().strip("[]\"'`* ").strip() for q in _REQUEST.findall(response))
     return list(dict.fromkeys(q for q in queries if q))
+
+
+def without_requests(response: str) -> str:
+    """The rest of a reply that has SEARCH_REQUIRED lines."""
+    return _REQUEST.sub("", _BARE.sub("SEARCH_REQUIRED: ", response)).strip()
 
 
 def get_search_query(response: str | None) -> str | None:

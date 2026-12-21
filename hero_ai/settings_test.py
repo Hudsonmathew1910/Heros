@@ -16,6 +16,8 @@ if not os.environ.get("RUN_LIVE_MODEL_CHECKS"):
     for _name in ("Gemini_K", "Groq_", "Openrouter_k", "HF_TOKEN_"):
         for _number in (1, 2, 3):
             os.environ[f"{_name}{_number}"] = "test-only-key"
+    for _name in ("Cloudflare_Test", "Pollinations_Test", "Nvidia_Test", "Wavespeed_Test"):
+        os.environ[_name] = "test-only-key"
 
 from .settings import *  # noqa: E402,F401,F403
 from .settings import BASE_DIR  # noqa: E402

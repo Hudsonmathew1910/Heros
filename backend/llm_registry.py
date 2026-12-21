@@ -55,6 +55,11 @@ def embedding_model() -> str:
     return _load()["embeddings"]["gemini"]
 
 
+def media_models(kind: str) -> list[tuple[str, str]]:
+    """(provider, model) in the order to try, for "vision", "image", "voice" or "voice_live" (see media_router.py)."""
+    return [tuple(pair) for pair in _load()["media"][kind]]
+
+
 def own_server(name: str) -> dict | None:
     """
     {"url", "key", "model"} of a model Heros hosts itself, or None while its address is not set.

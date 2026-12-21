@@ -16,6 +16,7 @@ Changes from original:
   • All existing endpoints and signatures are preserved
 """
 
+import base64
 import logging
 import io
 import json
@@ -50,7 +51,7 @@ from .models import User, Api, Chat, Setting, ChatSession, ExternalProviderKeys,
 from .encryption import encrypt_api_key, decrypt_api_key
 from .hero_model import Baymax
 from .Nlp import preprocess, resolve_mode
-from . import chat_files, make_files, memory, skill_files, trace
+from . import chat_files, make_files, media_router, memory, skill_files, trace
 from .connectors import CONNECTORS
 from .mcp_servers import PRESETS, McpServer
 from .toolbox import Toolbox, split_mentions
@@ -266,8 +267,34 @@ def _get_or_create_session(user, session_id_str, message):
     return ChatSession.objects.create(user=user, title=_auto_title(message)), True
 
 
+PICTURES_PER_DAY = 15           # of one user: the free pictures of a day are shared by everybody
+
+
+def _painter(request):
+    """Makes pictures for this user, up to the limit of the day."""
+    def draw(prompt):
+        if is_ratelimited(request, group="pictures", key=lambda group, r: str(r.user_obj.user_id),
+                          rate=f"{PICTURES_PER_DAY}/d", increment=True):
+            raise media_router.MediaError(f"You have made {PICTURES_PER_DAY} pictures today, which is the limit. Please come back tomorrow.")
+        return media_router.draw(prompt)
+    return draw
+
+
+VOICES_PER_DAY = 20
+
+
+def _speaker(request):
+    """Makes voice files for this user, up to the limit of the day."""
+    def say(text):
+        if is_ratelimited(request, group="voices", key=lambda group, r: str(r.user_obj.user_id),
+                          rate=f"{VOICES_PER_DAY}/d", increment=True):
+            raise media_router.MediaError(f"You have made {VOICES_PER_DAY} voice-overs today, which is the limit. Please come back tomorrow.")
+        return media_router.narrate(text)
+    return say
+
+
 @db_thread_task
-def _save_chat_async(user, session, mode, model, message, reply, intent=None, message_id=None, steps=None, files=()):
+def _save_chat_async(user, session, mode, model, message, reply, intent=None, message_id=None, steps=None, files=(), pictures=()):
     """
     Persist a chat turn to the database. Returns its uploaded files for the page (see chat_files.keep).
 
@@ -298,8 +325,9 @@ def _save_chat_async(user, session, mode, model, message, reply, intent=None, me
             Chat.objects.create(history_id=message_id, user=user, session=session, **turn)
         session.updated_at = timezone.now()
         session.save(update_fields=['updated_at'])
-        if files or old:
-            return chat_files.keep(user, message_id, files)
+        saved = chat_files.keep(user, message_id, files) if files or old else []
+        chat_files.keep_pictures(user, message_id, pictures)
+        return saved
     except Exception as e:
         logger.error("[BG SAVE ERROR] %s", e, exc_info=True)
     return []
@@ -1329,8 +1357,11 @@ def chat_api(request):
             baymax.tools = Toolbox(
                 connectors=not is_guest, tokens=connector_tokens, servers=mcp_servers, skills={} if quick else skills,
                 skill=skill, forced=picked, user_text=user_text, can_search=not is_guest,
+                **({} if is_guest or quick or mode.startswith('zeno_') else {'draw': _painter(request), 'film': media_router.film,
+                                                                                          'say': _speaker(request)}),
                 ask=getattr(baymax, 'quick_ask', None), on_step=baymax.stream.step if baymax.stream else None,
                 **({'rounds': 1} if quick else {}))
+            baymax.tools.history = list(plain_history)
             if use_memory:
                 baymax.tools.known = memory.about(memories, user_text)
                 baymax.tools.user_name = user_settings.get('user_name') or ''
@@ -1410,6 +1441,12 @@ def chat_api(request):
         save_turn = not temporary_chat and not is_aborted and (handler_ok or not edit_id)
         message_id = edit_id or uuid.uuid4()
         saved_files = []
+        pictures = []
+        for i, p in enumerate(baymax.tools.pictures, 1):
+            kind = media_router.media_type(p["data"])
+            pictures.append({**p, "id": uuid.uuid4(), "type": kind,
+                             "name": {"video/mp4": f"heros-video-{i}.mp4", "audio/wav": f"heros-voice-{i}.wav",
+                                      "audio/mpeg": f"heros-voice-{i}.mp3"}.get(kind, f"heros-picture-{i}.jpg")})
 
         trace.total(Chat_saved="yes" if save_turn else "no, " + (
             "temporary chat" if temporary_chat else "stopped by the user" if is_aborted else "the edited message keeps its old reply"))
@@ -1444,7 +1481,7 @@ def chat_api(request):
             saving = _db_executor.submit(
                 _save_chat_async,
                 request.user_obj, chat_session, mode, model, message, reply, nlp_intent, message_id, baymax.tools.steps,
-                files,
+                files, pictures,
             )
             if edit_id or files:
                 # The page needs the ids of the files, or reloads the chat list, where the name may have changed
@@ -1464,6 +1501,10 @@ def chat_api(request):
         }
         if saved_files:
             response_data["files"] = saved_files
+        if pictures:
+            response_data["pictures"] = [{
+                "id": str(p["id"]) if save_turn else None, "name": p["name"], "type": p["type"], "available": save_turn,
+                "dataUrl": f"data:{p['type']};base64," + base64.b64encode(p["data"]).decode()} for p in pictures]
         
         if baymax.tools.evidence:
             response_data["web_evidence"] = baymax.tools.evidence
@@ -1664,10 +1705,12 @@ def get_chat_messages(request, chat_id):
         msgs, last = [], None
         qs    = list(qs)
         files = chat_files.of_chats([chat.history_id for chat in qs])
+        pictures = chat_files.of_chats([chat.history_id for chat in qs], made=True)
         for chat in qs:
             msgs.append({'role': 'user',      'content': chat.input_text,  'timestamp': chat.timestamp.isoformat(), 'id': str(chat.history_id),
                          'files': files.get(chat.history_id, [])})
             msgs.append({'role': 'assistant', 'content': chat.output_text, 'timestamp': chat.timestamp.isoformat(),
+                         'files': pictures.get(chat.history_id, []),
                          'steps': json.loads(chat.steps) if chat.steps else None})
             last = chat
 
@@ -1754,41 +1797,10 @@ def delete_chat(request, chat_id):
         return safe_error_response(request, logger, "delete_chat", e)
 
 # =============================================================================
-# Edge TTS API View
+# Voice (the providers are in media_router.py)
 # =============================================================================
-DEFAULT_VOICE = "en-US-AriaNeural"
-
-
-async def _edge_tts(text, voice):
-    import edge_tts
-    communicate = edge_tts.Communicate(text, voice)
-    audio_data = bytearray()
-    async for chunk in communicate.stream():
-        if chunk["type"] == "audio":
-            audio_data.extend(chunk["data"])
-    return bytes(audio_data)
-
-
-def _generate_tts_audio(text, voice=DEFAULT_VOICE) -> bytes:
-    """
-    Speech as MP3. Edge (natural voice) first, Google as the backup: Microsoft changes the
-    unofficial Edge service from time to time and then refuses every request until edge-tts is updated.
-    """
-    import asyncio
-    try:
-        audio = asyncio.run(asyncio.wait_for(_edge_tts(text, voice), timeout=12))
-        if audio:
-            return audio
-        logger.warning("Edge TTS returned no audio, using Google TTS")
-    except Exception as e:
-        logger.warning("Edge TTS failed (%s), using Google TTS. Try: pip install -U edge-tts", type(e).__name__)
-    from gtts import gTTS
-    buffer = io.BytesIO()
-    gTTS(text=text, lang="en", timeout=12).write_to_fp(buffer)
-    return buffer.getvalue()
-
-
 @csrf_exempt
+@optional_login_json
 @ratelimit(key=_guest_ip_key, rate=_guest_rate('30/h'), block=False)
 def tts_api(request):
     if getattr(request, 'limited', False):
@@ -1805,14 +1817,16 @@ def tts_api(request):
             params = request.POST
 
     text = str(params.get("text") or "").strip()[:1500]
-    voice = str(params.get("voice") or DEFAULT_VOICE)
+    voice = str(params.get("voice") or media_router.DEFAULT_VOICE)
+    # A conversation needs a quick voice, and guests do not use up the small free limits of the best ones
+    live = bool(params.get("live")) or not getattr(request, "user_obj", None)
     if not text:
         return JsonResponse({"status": "fail", "message": "No text provided"}, status=400)
 
     try:
-        return HttpResponse(_generate_tts_audio(text, voice), content_type="audio/mpeg")
-    except Exception as e:
-        logger.error("TTS generation error: %s", e, exc_info=True)
+        sound, kind = media_router.speak(text, voice, live)
+        return HttpResponse(sound, content_type=kind)
+    except media_router.MediaError:             # why is in the log already
         return JsonResponse({"status": "error", "message": "Voice is not available right now."}, status=503)
 
 

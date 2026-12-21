@@ -15,7 +15,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.utils import timezone
 from django_ratelimit.decorators import ratelimit
 
-from . import chat_files, make_files, mcp_servers, memory, skill_files
+from . import chat_files, make_files, mcp_servers, media_router, memory, skill_files
 from .connectors import CONNECTORS, token_works
 from .encryption import encrypt_api_key
 from .mcp_client import McpClient, McpError, project_page
@@ -272,12 +272,21 @@ def _download(name, data, mime):
 
 @login_required_json
 def chat_file(request, file_id):
-    """GET /api/files/<id>: a file that this user uploaded in a chat."""
+    """GET /api/files/<id>: a file that this user uploaded in a chat, or a picture or video that Heros made for them."""
     row = ChatFile.objects.filter(user=request.user_obj, pk=file_id).first()
     data = chat_files.read(row) if row else None
     if data is None:
         return _fail("This file is no longer stored", 404)
-    return _download(row.name, data, "application/octet-stream")
+    # Only a real picture gets its own type, so that the page can show it
+    response = _download(row.name, data, media_router.media_type(data) or "application/octet-stream")
+    response["Accept-Ranges"] = "bytes"
+    part = re.fullmatch(r"bytes=(\d+)-(\d*)", request.headers.get("Range", ""))      # Safari plays a video only in parts
+    if part and int(part[1]) < len(data):
+        start, end = int(part[1]), min(int(part[2] or len(data)), len(data) - 1)
+        if start <= end:
+            response.status_code, response.content = 206, data[start:end + 1]
+            response["Content-Range"] = f"bytes {start}-{end}/{len(data)}"
+    return response
 
 
 def _who(group, request):

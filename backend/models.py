@@ -89,6 +89,7 @@ class ChatFile(models.Model):
     data = models.BinaryField(null=True)                    # compressed and encrypted; empty when the user's space ran out
     stored = models.PositiveIntegerField(default=0)         # how many bytes `data` takes
     text = EncryptedTextField(null=True)                    # what the AI reads in later messages; None = not read yet
+    made = models.BooleanField(default=False)               # a picture that Heros made: it belongs to the reply
     created_at = models.DateTimeField(auto_now_add=True)
 
 # What Heros remembers about a user (see memory.py)
