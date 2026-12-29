@@ -39,3 +39,6 @@ GITHUB_CLIENT_SECRET = "test-secret"
 GITHUB_APP_SLUG = ""
 # The tests empty the default cache before each test, and the counters of the rate limits must start again too.
 RATELIMIT_USE_CACHE = "default"
+
+# Tests never call the breached-password service; test_password_security fakes it.
+PASSWORD_BREACH_CHECK = False

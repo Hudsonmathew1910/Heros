@@ -210,8 +210,7 @@ def list_api_keys(request):
     return JsonResponse({"keys": keys_data})
 
 def _get_provider_key(user_obj, provider):
-    """Retrieve API key for a provider checking ExternalProviderKeys, Api model, and system environment/settings."""
-    import os
+    """The user's own saved key for a provider, or None. Never the server's keys: those stay with the server."""
     provider = provider.lower()
     key = None
     
@@ -232,17 +231,6 @@ def _get_provider_key(user_obj, provider):
         api_obj = Api.objects.filter(user=user_obj, model_name__icontains=provider).first()
         if api_obj and api_obj.api_key_encrypted:
             key = decrypt_api_key(api_obj.api_key_encrypted)
-
-    # 3. Check settings / OS environment variables
-    if not key:
-        if provider == "gemini":
-            key = getattr(settings, "GEMINI_API_KEY", None) or os.getenv("GEMINI_API_KEY")
-        elif provider == "groq":
-            key = getattr(settings, "GROQ_API_KEY", None) or os.getenv("GROQ_API_KEY")
-        elif provider == "openrouter":
-            key = getattr(settings, "OPENROUTER_API_KEY", None) or os.getenv("OPENROUTER_API_KEY")
-        elif provider == "huggingface":
-            key = getattr(settings, "HF_TOKEN", None) or getattr(settings, "HUGGINGFACE_TOKEN", None) or os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_TOKEN")
 
     return key
 
@@ -590,12 +578,22 @@ def get_platform_usage(request):
         for m in model_stats
     ]
 
+    # This month's Developer API usage, for the Home cards (real numbers, no placeholders)
+    month_start = timezone.localtime(timezone.now()).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    next_month = (month_start + datetime.timedelta(days=32)).replace(day=1)
+    month_stats = dev_api_qs.filter(timestamp__gte=month_start).aggregate(
+        requests=Count('id'),
+        cost=Sum('estimated_cost'),
+        success=Count('id', filter=Q(status_code=200)),
+    )
+    month_requests = month_stats['requests'] or 0
+
     # System Status & Health indicator
     system_status = {
         "status": "Operational",
-        "indicator": "🟢 All Systems Operational",
-        "avg_latency_ms": round(today_stats['avg_latency'] or 45.0, 1),
-        "uptime": "99.98%"
+        "indicator": "All Systems Operational",
+        "avg_latency_ms": round(today_stats['avg_latency'], 1) if today_stats['avg_latency'] else None,
+        "month_success_rate": round(month_stats['success'] * 100 / month_requests, 1) if month_requests else None,
     }
 
     # Current Tier & Rate Limits & Reset Times
@@ -697,6 +695,9 @@ def get_platform_usage(request):
         "model_breakdown": model_breakdown,
         "project_breakdown": project_breakdown,
         "system_status": system_status,
+        "month_cost": round(month_stats['cost'] or 0.0, 4),
+        "month_requests": month_requests,
+        "month_resets": next_month.date().isoformat(),
         "rate_limits": rate_limits,
         "api_keys": [{"key_hash": k, "name": name} for k, name in user_keys]
     })
@@ -755,7 +756,7 @@ def change_password(request):
         if new_password != confirm_password:
             return _error_response("New password and confirmation do not match.")
 
-        problem = validate_password(new_password)
+        problem = validate_password(new_password, request.user_obj.email)
         if problem:
             return _error_response(problem)
 

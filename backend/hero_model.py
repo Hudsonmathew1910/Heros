@@ -392,7 +392,7 @@ class Baymax:
         """
         Return an error string whose verbosity depends on the caller's role.
 
-        • Superusers  → full traceback / exception details so they can debug.
+        • Superusers  → the error type; the traceback is in the server log.
         • Normal users → a polite, non-leaking message.
 
         All errors are always written to the logger at ERROR level regardless
@@ -407,11 +407,8 @@ class Baymax:
         )
 
         if self.is_superuser:
-            # Full internal details — only visible to admins
-            return (
-                f"**[Superuser Debug]** Error in `{context}`:\n\n"
-                f"```\n{tb.strip()}\n```"
-            )
+            # The traceback stays in the log: a chat reply is saved, and can hold keys in provider URLs
+            return f"**[Superuser]** `{context}` failed ({type(exc).__name__}). Details are in the server log."
 
         # Generic safe message for regular users
         return "Something went wrong. Please try again later."
@@ -1386,7 +1383,7 @@ class Baymax:
                     results.append(
                         f"**{name}** is not supported. Please upload a PDF, Word or TXT file, a picture (JPG, PNG, WEBP, GIF), a sound (MP3, WAV, M4A, FLAC, OGG) or a video (MP4, MOV).")
                     continue
-
+                            
                 needs = {'.pdf': 'pdfplumber',
                          '.docx': 'python-docx', '.doc': 'python-docx'}
                 required = needs.get(ext)

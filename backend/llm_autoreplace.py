@@ -333,7 +333,7 @@ def build_report(total, replaced, removed, unresolved, errors, applied):
                   "|---|---|---|---|---|"]
         for provider, old, new, latency, slots in replaced:
             test = f"answered in {latency:.1f}s" if latency is not None else \
-                "⚠️ busy during test (rate-limited) — strong match, exists at provider"
+                "Warning: busy during test (rate-limited) — strong match, exists at provider"
             lines.append(f"| {provider} | `{old}` | `{new}` | {test} | {', '.join(slots)} |")
         lines += ["", "Please review: the robot checks that the new model **works and is fast**, "
                       "but not the **quality** of its answers. Try a few chats before merging.", ""]
