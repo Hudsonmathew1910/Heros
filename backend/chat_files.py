@@ -20,8 +20,10 @@ import tempfile
 import uuid
 import zlib
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import InvalidToken
 from django.conf import settings
+
+from backend.encryption import fernet
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import BooleanField, ExpressionWrapper, Q, Sum
@@ -41,13 +43,13 @@ _TYPES = {".pdf": "pdf", ".docx": "docx", ".doc": "docx", ".txt": "txt"}
 
 
 def _pack(data: bytes) -> bytes:
-    return base64.urlsafe_b64decode(Fernet(settings.ENCRYPTION_KEY).encrypt(zlib.compress(data)))
+    return base64.urlsafe_b64decode(fernet().encrypt(zlib.compress(data)))
 
 
 def read(row) -> bytes | None:
     """The file itself, or None when it is no longer kept."""
     try:
-        return zlib.decompress(Fernet(settings.ENCRYPTION_KEY).decrypt(base64.urlsafe_b64encode(bytes(row.data)))) if row.data else None
+        return zlib.decompress(fernet().decrypt(base64.urlsafe_b64encode(bytes(row.data)))) if row.data else None
     except (InvalidToken, zlib.error):
         logger.error("Chat file %s cannot be read", row.id)
         return None

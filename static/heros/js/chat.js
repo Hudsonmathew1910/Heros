@@ -558,7 +558,7 @@ async function handleSignup() {
   const email    = $('signupEmail')?.value.trim();
   const password = $('signupPassword')?.value;
   if (!name || !email || !password) { showNotification('Please fill in all fields', 'error'); return; }
-  if (password.length < 8) { showNotification('Password must be at least 8 characters', 'error'); return; }
+  if (password.length < 10) { showNotification('Password must be at least 10 characters', 'error'); return; }
   try {
     const res  = await fetch('/api/auth/signup', {
       method: 'POST', 

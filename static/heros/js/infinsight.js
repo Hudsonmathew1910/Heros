@@ -285,7 +285,7 @@ async function doSignin() {
       hideAuthModal();
       renderAuthUI();
       loadSessions();
-      notify("Welcome back, " + data.user.name + "! 👋", "success");
+      notify("Welcome back, " + data.user.name + "!", "success");
     } else {
       showGeneralError("signinGeneralErr", data.message || "Invalid credentials");
     }
@@ -333,7 +333,7 @@ async function doSignup() {
       hideAuthModal();
       renderAuthUI();
       loadSessions();
-      notify("Account created! Welcome, " + data.user.name + " 🎉", "success");
+      notify("Account created! Welcome, " + data.user.name + "!", "success");
       setTimeout(() => focusApiKeyInput(), 600);
     } else {
       showGeneralError("signupGeneralErr", data.message || "Signup failed");

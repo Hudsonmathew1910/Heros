@@ -39,7 +39,7 @@ def render_email_html(subject, body_text):
         <!-- Header -->
         <tr>
             <td style="padding: 24px 30px; background: linear-gradient(135deg, #312e81 0%, #1e1b4b 100%); text-align: left; border-bottom: 1px solid rgba(255,255,255,0.1);">
-                <h2 style="margin: 0; color: #ffffff; font-size: 20px; font-weight: 700; letter-spacing: -0.5px;">⚡ Heros</h2>
+                <h2 style="margin: 0; color: #ffffff; font-size: 20px; font-weight: 700; letter-spacing: -0.5px;">Heros</h2>
                 <p style="margin: 4px 0 0 0; color: #a5b4fc; font-size: 13px;">Official Notification & Platform Update</p>
             </td>
         </tr>
@@ -55,7 +55,7 @@ def render_email_html(subject, body_text):
         <!-- Footer -->
         <tr>
             <td style="padding: 20px 30px; background-color: #0f172a; border-top: 1px solid #334155; text-align: center; font-size: 12px; color: #64748b;">
-                <p style="margin: 0 0 6px 0;">Sent with ❤️ by <strong>Heros Platform Engine</strong></p>
+                <p style="margin: 0 0 6px 0;">Sent by <strong>Heros Platform Engine</strong></p>
                 <p style="margin: 0;">You received this message based on your Heros Developer notification settings.</p>
             </td>
         </tr>
@@ -194,7 +194,7 @@ def send_quota_alert(user, usage_percentage):
 
     from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@heros.ai')
     portal_url = get_portal_url()
-    subject = f"⚠️ Heros Quota Alert: You have used {usage_percentage}% of your rate limit"
+    subject = f"Heros Quota Alert: You have used {usage_percentage}% of your rate limit"
     body = (
         f"Hi {user.name},\n\n"
         f"Your Heros Developer account has crossed {usage_percentage}% of its allocated rate limit quota for this period.\n\n"

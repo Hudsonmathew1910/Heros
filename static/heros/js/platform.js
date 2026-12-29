@@ -947,7 +947,23 @@
                         const sysStatusEl = document.getElementById('home-system-status');
                         const avgLatEl = document.getElementById('home-avg-latency');
                         if (sysStatusEl) sysStatusEl.innerHTML = _usageData.system_status.indicator || 'All Systems Operational';
-                        if (avgLatEl) avgLatEl.innerText = `${(_usageData.system_status.avg_latency_ms || 45).toFixed(0)}ms`;
+                        const lat = _usageData.system_status.avg_latency_ms;
+                        if (avgLatEl) avgLatEl.innerText = lat == null ? '-' : `${Math.round(lat)}ms`;
+                        const okEl = document.getElementById('home-success-rate');
+                        const ok = _usageData.system_status.month_success_rate;
+                        if (okEl) okEl.innerText = ok == null ? '-' : `${ok}%`;
+                    }
+                    // Home cards: today's requests and this month's estimated spend
+                    const reqEl = document.getElementById('home-req-today');
+                    if (reqEl) reqEl.innerText = (_usageData.today_requests || 0).toLocaleString();
+                    const limEl = document.getElementById('home-req-limit');
+                    if (limEl && _usageData.daily_limit) limEl.innerText = `of ${_usageData.daily_limit.toLocaleString()} daily limit · resets at midnight`;
+                    const spendEl = document.getElementById('home-spend-val');
+                    if (spendEl) spendEl.innerText = `$${(_usageData.month_cost || 0).toFixed(2)}`;
+                    const spendFoot = document.getElementById('home-spend-foot');
+                    if (spendFoot && _usageData.month_resets) {
+                        const r = new Date(_usageData.month_resets + 'T00:00:00');
+                        spendFoot.innerText = `Estimated, on your own provider keys · resets ${r.toLocaleDateString([], {month: 'short', day: 'numeric'})}`;
                     }
 
                     // Update Rate Limits Panel
@@ -2640,8 +2656,8 @@ console.log(data.choices[0].message.content);`;
                 customAlert('Please enter your current password.', 'Password Error', 'error');
                 return;
             }
-            if (!newP || newP.length < 8) {
-                customAlert('New password must be at least 8 characters long.', 'Password Error', 'error');
+            if (!newP || newP.length < 10) {
+                customAlert('New password must be at least 10 characters long.', 'Password Error', 'error');
                 return;
             }
             if (newP !== confP) {

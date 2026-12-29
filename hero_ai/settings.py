@@ -26,8 +26,11 @@ DEBUG = os.getenv("DEBUG", "False").lower() == "true"
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Encryption key for API keys
+# Encryption key for saved API keys and files (a Fernet key). To change it, put the new key in
+# ENCRYPTION_KEY and the old one in ENCRYPTION_KEYS_OLD (comma separated): old data still opens,
+# and `python manage.py rotate_encryption` re-encrypts everything with the new key.
 ENCRYPTION_KEY = os.getenv('ENCRYPTION_KEY', '').encode()
+ENCRYPTION_KEYS_OLD = [k.strip().encode() for k in os.getenv('ENCRYPTION_KEYS_OLD', '').split(',') if k.strip()]
 
 # Pinecone settings (add to .env too)
 PINECONE_API_KEY = os.getenv('PINECONE_API_KEY', '')
@@ -49,7 +52,7 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = 20971520   # 20MB
 SESSION_ENGINE = 'django.contrib.sessions.backends.db'
 SESSION_COOKIE_AGE = 1209600  # 2 weeks
 SESSION_COOKIE_HTTPONLY = True
-SESSION_COOKIE_SECURE = not DEBUG   # 🔥 False in development (HTTP), True in production (HTTPS)
+SESSION_COOKIE_SECURE = not DEBUG   # False in development (HTTP), True in production (HTTPS)
 SESSION_SAVE_EVERY_REQUEST = False
 # Lax: other sites cannot use a visitor's login. The Zeno extension is not affected: Chrome sends it all cookies.
 SESSION_COOKIE_SAMESITE = "Lax"
@@ -70,7 +73,7 @@ if os.getenv('RENDER_EXTERNAL_URL'):
     CSRF_TRUSTED_ORIGINS.append(os.getenv('RENDER_EXTERNAL_URL'))
 
 CSRF_COOKIE_HTTPONLY = True  # Hardened
-CSRF_COOKIE_SECURE = not DEBUG    # 🔥 False in development (HTTP), True in production (HTTPS)
+CSRF_COOKIE_SECURE = not DEBUG    # False in development (HTTP), True in production (HTTPS)
 CSRF_USE_SESSIONS = False
 CSRF_COOKIE_SAMESITE = "Lax"
 
@@ -93,6 +96,17 @@ if not SECRET_KEY:
             'import get_random_secret_key; print(get_random_secret_key())" and add it to the environment.'
         )
 
+# The same for the encryption key: without a valid one, saved API keys could not be opened.
+if not DEBUG:
+    try:
+        for _k in [ENCRYPTION_KEY] + ENCRYPTION_KEYS_OLD:
+            Fernet(_k)
+    except Exception:
+        raise ImproperlyConfigured(
+            'ENCRYPTION_KEY (or a key in ENCRYPTION_KEYS_OLD) is missing or not a valid Fernet key. Generate one with: '
+            'python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"'
+        )
+
 ALLOWED_HOSTS = [h.strip() for h in os.getenv('ALLOWED_HOSTS', '127.0.0.1,localhost,hero-s-ai.alwaysdata.net,www.hero-s-ai.alwaysdata.net').split(',') if h.strip()]
 if 'hero-s-ai.alwaysdata.net' not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append('hero-s-ai.alwaysdata.net')
@@ -112,6 +126,9 @@ SECURE_HSTS_SECONDS = 0 if DEBUG else int(os.getenv('SECURE_HSTS_SECONDS', '3600
 SECURE_HSTS_INCLUDE_SUBDOMAINS = False
 SECURE_HSTS_PRELOAD = False
 SECURE_CONTENT_TYPE_NOSNIFF = True
+# Send http:// visitors to https://. Off unless set, because a host whose proxy already redirects
+# (alwaysdata's "Force HTTPS") or does not pass X-Forwarded-Proto could loop. Turn on with SECURE_SSL_REDIRECT=True.
+SECURE_SSL_REDIRECT = not DEBUG and os.getenv('SECURE_SSL_REDIRECT', 'False').lower() == 'true'
 
 INSTALLED_APPS = [
     # WhiteNoise serves static files in development too, with the same headers as production.
@@ -189,6 +206,18 @@ DATABASES = {
 }
 
 
+# Password hashing: Argon2id for new passwords. Older PBKDF2 hashes still work and are
+# upgraded to Argon2id the next time that user logs in.
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.Argon2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher",
+    "django.contrib.auth.hashers.ScryptPasswordHasher",
+]
+
+# Refuse passwords found in known data breaches (Have I Been Pwned; only 5 hash characters are sent).
+PASSWORD_BREACH_CHECK = os.getenv('PASSWORD_BREACH_CHECK', 'True').lower() == 'true'
+
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators
 
@@ -198,6 +227,7 @@ AUTH_PASSWORD_VALIDATORS = [
     },
     {
         'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+        'OPTIONS': {'min_length': 10},
     },
     {
         'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',

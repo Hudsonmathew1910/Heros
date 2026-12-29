@@ -26,7 +26,7 @@ def _record(modeladmin, request, user, what):
 # Custom User Admin with Quick Security Actions
 # ─────────────────────────────────────────────────────────────────────────────
 
-@admin.action(description="⚠️ Revoke All Developer API Keys for Selected Users")
+@admin.action(description="Revoke All Developer API Keys for Selected Users")
 def revoke_all_api_keys(modeladmin, request, queryset):
     count = 0
     for user in queryset:
@@ -41,7 +41,7 @@ def revoke_all_api_keys(modeladmin, request, queryset):
         _record(modeladmin, request, user, f"Revoked {updated} API key(s)")
     modeladmin.message_user(request, f"Successfully revoked {count} API key(s) across {queryset.count()} user(s).", messages.SUCCESS)
 
-@admin.action(description="⭐ Upgrade Selected Users to Enterprise Developer Tier")
+@admin.action(description="Upgrade Selected Users to Enterprise Developer Tier")
 def upgrade_to_enterprise(modeladmin, request, queryset):
     updated_count = 0
     for user in queryset:
@@ -57,7 +57,7 @@ def upgrade_to_enterprise(modeladmin, request, queryset):
         _record(modeladmin, request, user, "Upgraded to Enterprise Developer")
     modeladmin.message_user(request, f"Successfully upgraded {updated_count} user(s) to Enterprise tier.", messages.SUCCESS)
 
-@admin.action(description="🚫 Ban Developer Account & Revoke Access")
+@admin.action(description="Ban Developer Account & Revoke Access")
 def ban_developer_account(modeladmin, request, queryset):
     count = 0
     for user in queryset:
@@ -72,7 +72,7 @@ def ban_developer_account(modeladmin, request, queryset):
         count += 1
     modeladmin.message_user(request, f"Restricted account access and revoked keys for {count} user(s).", messages.WARNING)
 
-@admin.action(description="✅ Lift the Ban (API keys stay off until the user turns them on)")
+@admin.action(description="Lift the Ban (API keys stay off until the user turns them on)")
 def unban_developer_account(modeladmin, request, queryset):
     count = 0
     for user in queryset:
@@ -182,7 +182,7 @@ class BroadcastMessageAdmin(admin.ModelAdmin):
             )
             obj.recipients_count = broadcast_log.recipients_count
             obj.sender = sender_user
-            messages.success(request, f"🚀 Broadcast email successfully dispatched to {broadcast_log.recipients_count} user(s)!")
+            messages.success(request, f"Broadcast email successfully dispatched to {broadcast_log.recipients_count} user(s)!")
         super().save_model(request, obj, form, change)
 
 

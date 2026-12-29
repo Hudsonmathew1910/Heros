@@ -125,19 +125,18 @@
     <div class="home-metrics-grid">
       <div class="card metric-card">
         <div class="metric-card-header">
-          <span>Organization credits <i class="fa-solid fa-circle-info metric-info-icon" title="Current API usage balance"></i></span>
-          <button class="btn btn-sm btn-outline btn-pill-white-sm" onclick="switchTab('billing')">Add funds</button>
+          <span>Requests today <i class="fa-solid fa-circle-info metric-info-icon" title="Developer API requests made today"></i></span>
+          <button class="btn btn-sm btn-outline btn-pill-white-sm" onclick="switchTab('usage')">View usage</button>
         </div>
-        <div class="metric-card-value">$0.00</div>
-        <div class="metric-card-footer"><a href="javascript:void(0)" onclick="switchTab('billing')" class="sub-link">View billing</a></div>
+        <div class="metric-card-value" id="home-req-today">0</div>
+        <div class="metric-card-footer"><span class="text-muted-xs" id="home-req-limit">Daily limit resets at midnight</span></div>
       </div>
       <div class="card metric-card">
         <div class="metric-card-header">
-          <span>Spend this month <i class="fa-solid fa-circle-info metric-info-icon" title="Billing tier limit"></i></span>
-          <div class="metric-gauge-ring"><i class="fa-solid fa-circle-notch"></i></div>
+          <span>Spend this month <i class="fa-solid fa-circle-info metric-info-icon" title="Estimated provider cost of your Developer API calls this month, charged on your own provider keys"></i></span>
         </div>
         <div class="metric-card-value" id="home-spend-val">$0.00</div>
-        <div class="metric-card-footer"><span class="text-muted-xs">of $500 tier limit · resets Nov 1</span></div>
+        <div class="metric-card-footer"><span class="text-muted-xs" id="home-spend-foot">Estimated, on your own provider keys</span></div>
       </div>
       <div class="card metric-card">
         <div class="metric-card-header">
@@ -145,7 +144,7 @@
           <button class="btn btn-sm btn-outline btn-pill-dark-sm" onclick="switchTab('status')">View status</button>
         </div>
         <div class="metric-card-status"><span class="status-dot-healthy"></span><span id="home-system-status">All Systems Operational</span></div>
-        <div class="metric-card-footer"><span class="text-muted-xs">Latency: <strong id="home-avg-latency">45ms</strong> · Uptime: <strong>99.98%</strong></span></div>
+        <div class="metric-card-footer"><span class="text-muted-xs">Latency today: <strong id="home-avg-latency">-</strong> · Success this month: <strong id="home-success-rate">-</strong></span></div>
       </div>
     </div>
 

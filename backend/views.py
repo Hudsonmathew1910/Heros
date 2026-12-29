@@ -395,14 +395,24 @@ def is_valid_email(email):
     return bool(re.match(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$', email))
 
 
-def validate_password(password):
-    if len(password) < 8:                      return "Password must be at least 8 characters"
+PASSWORD_MIN, PASSWORD_MAX = 10, 128     # the most stops a huge password from slowing the server down
+
+
+def validate_password(password, email=""):
+    if len(password) < PASSWORD_MIN:           return f"Password must be at least {PASSWORD_MIN} characters"
+    if len(password) > PASSWORD_MAX:           return f"Password must be at most {PASSWORD_MAX} characters"
+    name = email.split("@")[0].lower() if email else ""
+    if len(name) >= 4 and name in password.lower():
+        return "Password must not contain your email name"
     if not any(c.isupper() for c in password): return "Password must contain uppercase letter"
     if not any(c.isdigit() for c in password): return "Password must contain a number"
     try:
         CommonPasswordValidator().validate(password)
     except ValidationError:
         return "This password is too common. Choose another one"
+    from .password_check import times_breached
+    if times_breached(password):
+        return "This password has appeared in a data breach, so attackers try it first. Choose another one"
     return None
 
 
@@ -541,7 +551,7 @@ def signup_view(request):
         return JsonResponse({"status": "fail", "message": "All fields required"}, status=400)
     if not is_valid_email(email):
         return JsonResponse({"status": "fail", "message": "Invalid email format"}, status=400)
-    err = validate_password(password)
+    err = validate_password(password, email)
     if err:
         return JsonResponse({"status": "fail", "message": err}, status=400)
     if User.objects.filter(email=email).exists():
@@ -591,7 +601,11 @@ def login_view(request):
         user = User.objects.filter(email=email).first()
         if not user:
             make_password(password)         # as slow as a check, so the time does not tell who has an account
-        if not user or not check_password(password, user.password_hash):
+        def upgrade(raw):
+            # An older hash (PBKDF2) is saved again as Argon2id. Other browsers of this user are logged out once.
+            user.password_hash = make_password(raw)
+            user.save(update_fields=["password_hash"])
+        if not user or not check_password(password, user.password_hash, setter=upgrade):
             is_ratelimited(request, increment=True, **failures)
             if user:
                 log_activity(user=user, action="LOGIN_FAILED", details="Wrong password", request=request)
@@ -1460,20 +1474,15 @@ def chat_api(request):
             if model in HALO_NAMES and handler_ok and free_halo and not baymax.tools.connect:
                 increment_halo_usage(user_key)      # a failed answer does not use up a free message
         except ImportError as e:
-            missing = str(e).replace("No module named ", "").strip("'")
-            reply = (
-                f"Missing library: **{missing}** is not installed on the server.\n\n"
-                f"To fix this, run:\n```\npip install {missing}\n```"
-            )
+            logger.error("Handler [mode=%s] needs a library that is not installed: %s", mode, e)
+            reply = "This feature is not available right now. Please try again later."
         except Exception as e:
             # Per-handler errors: full detail for superusers, safe message otherwise
             tb = traceback.format_exc()
             logger.error("Handler error [mode=%s]: %s\n%s", mode, e, tb)
             if is_superuser:
-                reply = (
-                    f"**[Superuser Debug]** Handler `{mode}` raised an exception:\n\n"
-                    f"```\n{tb.strip()}\n```"
-                )
+                # The traceback stays in the log: this reply is saved in the chat
+                reply = f"**[Superuser]** Handler `{mode}` failed ({type(e).__name__}). Details are in the server log."
             else:
                 reply = "Something went wrong. Please try again later."
 

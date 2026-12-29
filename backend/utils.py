@@ -1,21 +1,12 @@
 # backend/utils.py
 
-from cryptography.fernet import Fernet
-from django.conf import settings
 from django.http import JsonResponse
 import traceback
 import logging
+import uuid
 
-def encrypt_api_key(api_key):
-    """Encrypt API key before storing in database"""
-    f = Fernet(settings.ENCRYPTION_KEY)
-    return f.encrypt(api_key.encode()).decode()
+# encrypt_api_key / decrypt_api_key live in backend/encryption.py (one place, with key rotation)
 
-
-def decrypt_api_key(encrypted_key):
-    """Decrypt API key when needed"""
-    f = Fernet(settings.ENCRYPTION_KEY)
-    return f.decrypt(encrypted_key.encode()).decode()
 
 def clean_title(value, max_length=200):
     """A chat name typed by the user: one line, no extra spaces. Empty when it is not usable."""
@@ -25,35 +16,22 @@ def clean_title(value, max_length=200):
 def safe_error_response(request, logger, context, exception, status=500):
     """
     Standardized error handler for API views.
-    1. Logs the full traceback.
-    2. Returns generic message to users.
-    3. Returns full traceback to superusers.
+    The full traceback goes to the server log only, never to the browser (it can hold provider
+    URLs with API keys in them). Everyone gets a reference code; superusers also get the error type,
+    so they can find the log entry.
     """
-    tb = traceback.format_exc()
+    ref = uuid.uuid4().hex[:8]
     user_id = getattr(request, 'session', {}).get('user_id', 'anonymous')
-    
     logger.error(
-        "Exception in %s | User: %s | Error: %s\n%s",
-        context, user_id, str(exception), tb
+        "Exception in %s | ref %s | User: %s | Error: %s\n%s",
+        context, ref, user_id, str(exception), traceback.format_exc()
     )
 
-    is_superuser = False
-    if hasattr(request, 'user_obj'):
-        is_superuser = getattr(request.user_obj, 'is_superuser', False)
-    elif user_id != 'anonymous':
-        try:
-            # Lazy import to avoid circular dependencies
-            from .models import User
-            is_superuser = User.objects.get(user_id=user_id).is_superuser
-        except Exception:
-            pass
-
+    is_superuser = getattr(getattr(request, 'user_obj', None), 'is_superuser', False)
+    message = "Something went wrong. Please try again later."
     if is_superuser:
-        message = f"**[Superuser Debug]** {context} error:\n\n```\n{tb.strip()}\n```"
-    else:
-        message = "Something went wrong. Please try again later."
-
-    return JsonResponse({"status": "fail", "message": message}, status=status)
+        message = f"{context} failed ({type(exception).__name__}). Server log reference: {ref}"
+    return JsonResponse({"status": "fail", "message": message, "ref": ref}, status=status)
 
 
 def is_greeting_or_smalltalk(text: str) -> bool:

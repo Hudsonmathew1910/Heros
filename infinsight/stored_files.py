@@ -14,8 +14,10 @@ import logging
 import os
 import zlib
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import InvalidToken
 from django.conf import settings
+
+from backend.encryption import fernet
 from django.db.models import Sum
 
 logger = logging.getLogger(__name__)
@@ -26,12 +28,12 @@ FULL_MSG = ("Your Infinsight storage is full ({used} of {limit} MB). "
 
 
 def pack(data: bytes) -> bytes:
-    return base64.urlsafe_b64decode(Fernet(settings.ENCRYPTION_KEY).encrypt(zlib.compress(data)))
+    return base64.urlsafe_b64decode(fernet().encrypt(zlib.compress(data)))
 
 
 def unpack(data) -> bytes | None:
     try:
-        return zlib.decompress(Fernet(settings.ENCRYPTION_KEY).decrypt(base64.urlsafe_b64encode(bytes(data))))
+        return zlib.decompress(fernet().decrypt(base64.urlsafe_b64encode(bytes(data))))
     except (InvalidToken, zlib.error, TypeError):
         return None
 
